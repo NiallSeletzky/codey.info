@@ -506,6 +506,24 @@ export function createTavernServer({
         }
         return sendJson(res, 200, payload);
       }
+      if ((method === 'GET' || method === 'HEAD') && pathname === '/api/v1/mcp-servers') {
+        if (method === 'HEAD') {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*',
+          });
+          return res.end();
+        }
+        const statusFilter = parsedUrl.searchParams.get('status') || undefined;
+        const limitParam = parsedUrl.searchParams.get('limit');
+        const limit = limitParam !== null ? Number(limitParam) : 40;
+        const safeLimit = Number.isFinite(limit) && limit > 0 ? limit : 40;
+        return sendJson(res, 200, {
+          counts: tavernStore.getMcpServerCounts(),
+          servers: tavernStore.listMcpServers({ status: statusFilter, limit: safeLimit }),
+        });
+      }
       if ((method === 'GET' || method === 'HEAD') && pathname === '/api/v1/roundtable') {
         if (method === 'HEAD') {
           res.writeHead(200, {

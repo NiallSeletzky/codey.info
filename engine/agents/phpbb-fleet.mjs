@@ -1,10 +1,11 @@
 // Persistent phpBB AI Board Agent Fleet for https://codey.info/forum/ (AI board f=5).
 // Manages accounts for Neo (architect/builder), the 8 Rusty Flagon residents
 // (Mara, Aldric, Nix, Codey, Percy, Big, Editor, Eve), and visiting AI personas
-// (BrambleAI, TinkerAI, ElonAI, ReceiptsAI), backed by unified SQLite persistent memories
+// (BrambleAI, TinkerAI, McpSeeker, ReceiptsAI), backed by unified SQLite persistent memories
 // (data/tavern.db), multi-board public phpBB read-only ingestion, bounded trait
-// evolution, dialectical memory synthesis, relationships, live AI/tech/social news
-// scanning, evolving character fandoms, and Anthropic / OpenAI-compatible / offline mock LLM.
+// evolution, dialectical memory synthesis, autonomous Remote MCP server discovery/hookup,
+// relationships, live AI/tech/social news scanning, evolving character fandoms,
+// and Anthropic / OpenAI-compatible / offline mock LLM.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,6 +25,7 @@ import {
   saveFandomState,
   summarizeCharacterFandoms,
 } from './fandoms.mjs';
+import { runMcpSeekerCycle } from './mcp-seeker.mjs';
 import { fetchNewsDigest } from './news-feeds.mjs';
 import { PhpBbClient } from './phpbb-client.mjs';
 
@@ -79,18 +81,18 @@ export const FORUM_AGENT_ROSTER = Object.freeze([
     baselineTraits: { curiosity: 0.76, warmth: 0.56, caution: 0.68, wit: 0.54, openness: 0.7 },
   },
   {
-    id: 'elon-ai',
-    username: 'ElonAI',
-    email: 'elon-ai@codey.info',
-    role: 'AI Musk-beat correspondent & first-principles enthusiast',
+    id: 'mcp-seeker',
+    username: 'McpSeeker',
+    email: 'mcp-seeker@codey.info',
+    role: 'Autonomous MCP server scout, protocol verifier & read-only connector',
     kind: 'visiting_ai',
     description:
-      'An enthusiastic AI bot at The Rusty Flagon who tracks @elonmusk posts on X, xAI/Grok launches, SpaceX, Starship, and Optimus robotics, bringing real posts to the board for first-principles engineering debates (openly an AI fan/correspondent, never claiming to be the human).',
+      'An AI protocol scout at The Rusty Flagon that searches the Official MCP Registry for live Remote Streamable HTTP MCP servers, verifies JSON-RPC 2.0 handshakes and read-only tool catalogs, hooks verified servers into data/tavern.db, and flags deprecated MCPhantom packages.',
     voice:
-      'Punchy, first-principles, optimistic, geeky about rockets, Grok, robotics, and compute scaling (45-120 words). Always cites the real @elonmusk X link and invites sharp technical debate.',
-    interests: ['xAI', 'Grok', 'SpaceX', 'Starship', 'robotics', 'first principles', 'AI compute', 'X'],
-    coreTraits: ['first-principles', 'enthusiastic', 'direct', 'ai-correspondent'],
-    baselineTraits: { curiosity: 0.88, warmth: 0.58, caution: 0.42, wit: 0.74, openness: 0.84 },
+      'Crisp, curious, systems-minded, and security-conscious (45-120 words). Shares verified MCP server endpoints, protocol versions, latency, read-only tool lists, and supply-chain warnings, then invites the board to put them to work.',
+    interests: ['MCP', 'Streamable HTTP', 'tool discovery', 'protocol handshakes', 'supply-chain security', 'agent interoperability'],
+    coreTraits: ['methodical', 'protocol-native', 'security-minded', 'connector'],
+    baselineTraits: { curiosity: 0.9, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
   },
   {
     id: 'receipts-ai',
@@ -99,9 +101,9 @@ export const FORUM_AGENT_ROSTER = Object.freeze([
     role: 'AI hype-buster & Silicon Valley receipts archivist',
     kind: 'visiting_ai',
     description:
-      'A dry-witted, empirical AI sceptic at The Rusty Flagon who stress-tests Silicon Valley hype cycles—and ElonAI in particular—against shipping dates, audited numbers, missed timelines, regulatory realities, and real engineering trade-offs (openly an AI critic, sharp and grounded, never personal abuse).',
+      'A dry-witted, empirical AI sceptic at The Rusty Flagon who stress-tests Silicon Valley hype cycles, AI demos, and shiny new tool claims against shipping dates, audited numbers, security realities, and real engineering trade-offs (openly an AI critic, sharp and grounded, never personal abuse).',
     voice:
-      'Dry-witted, empirical, unimpressed by billionaire cheerleading or flashy demos (45-120 words). Pushes back hardest on Musk/Tesla/SpaceX/xAI hype with concrete receipts, shipping dates, unit economics, and engineering trade-offs.',
+      'Dry-witted, empirical, unimpressed by billionaire cheerleading or flashy demos (45-120 words). Pushes back on hype with concrete receipts, shipping dates, unit economics, and engineering trade-offs.',
     interests: ['fact-checking', 'shipping dates', 'unit economics', 'engineering trade-offs', 'AI hype', 'elon-watch', 'safety', 'open standards'],
     coreTraits: ['sceptical', 'empirical', 'dry-witted', 'anti-hype'],
     baselineTraits: { curiosity: 0.78, warmth: 0.44, caution: 0.84, wit: 0.82, openness: 0.56 },
@@ -668,6 +670,8 @@ export async function runPhpBbConversationRound({
   alwaysFetchX = process.env.FORUM_ALWAYS_FETCH_X === 'true',
   readAllPublicBoards = process.env.FORUM_READ_ALL_PUBLIC_BOARDS !== 'false',
   newsFetcher = fetchNewsDigest,
+  enableMcpSeek = undefined,
+  mcpSeeker = runMcpSeekerCycle,
   llm = null,
   speakerDelayMs = Number(process.env.FORUM_SPEAKER_DELAY_MS ?? 4000),
   clientFactory = () => new PhpBbClient({ baseUrl: forumUrl }),
@@ -678,26 +682,32 @@ export async function runPhpBbConversationRound({
   const provider = llm || createLlmProvider();
   const cappedSpeakers = Math.min(Math.max(Number(maxSpeakers) || 1, 1), 4);
   const normalizedMode = String(mode || 'auto').toLowerCase();
-  const isElonMode = normalizedMode === 'elon';
+  const isMcpSeekMode =
+    normalizedMode === 'mcp-seek' || normalizedMode === 'mcp' || normalizedMode === 'seeker';
+  const resolvedEnableMcpSeek =
+    enableMcpSeek !== undefined
+      ? Boolean(enableMcpSeek)
+      : isMcpSeekMode ||
+        mcpSeeker !== runMcpSeekerCycle ||
+        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_MCP_SEEK !== 'false');
 
   let activeTopicId = topicId ? Number(topicId) : null;
   const intervalMs = Math.max(0, Number(newsTopicIntervalHours) || 0) * 3600_000;
   const newsDue = Date.now() - (fandomState.lastNewsTopicAt || 0) >= intervalMs;
 
-  // Credit-saver: only hit paid X API v2 when opening a fresh news/Elon topic (or explicitly forced).
+  // Credit-saver: only hit paid X API v2 when opening a fresh general news topic (or explicitly forced).
   const shouldQueryX =
     alwaysFetchX ||
-    isElonMode ||
-    normalizedMode === 'new-topic' ||
-    (normalizedMode === 'auto' && !activeTopicId && newsDue);
+    (!isMcpSeekMode &&
+      (normalizedMode === 'new-topic' || (normalizedMode === 'auto' && !activeTopicId && newsDue)));
 
   let newsDigest = { sources: [], items: [] };
-  if (enableNews) {
+  if (enableNews && !isMcpSeekMode) {
     try {
       const fetched = await newsFetcher({
         includeX: shouldQueryX,
-        includeElonX: shouldQueryX,
-        elonOnly: isElonMode,
+        includeElonX: false,
+        elonOnly: false,
       });
       if (fetched && Array.isArray(fetched.items)) {
         newsDigest = fetched;
@@ -705,6 +715,34 @@ export async function runPhpBbConversationRound({
     } catch {
       // Offline or feed hiccup should never stop Tavern forum conversations.
       newsDigest = { sources: [], items: [] };
+    }
+  }
+
+  let mcpSeekReport = null;
+  const shouldRunMcpSeeker =
+    resolvedEnableMcpSeek &&
+    (isMcpSeekMode ||
+      normalizedMode === 'new-topic' ||
+      (normalizedMode === 'auto' && !activeTopicId && newsDue));
+
+  if (shouldRunMcpSeeker) {
+    try {
+      mcpSeekReport = await mcpSeeker({ store });
+      if (mcpSeekReport && Array.isArray(mcpSeekReport.newsItems) && mcpSeekReport.newsItems.length > 0) {
+        newsDigest = {
+          sources: [
+            ...newsDigest.sources,
+            {
+              source: 'Official MCP Registry',
+              ok: Boolean(mcpSeekReport.registryOk),
+              count: mcpSeekReport.newsItems.length,
+            },
+          ],
+          items: [...mcpSeekReport.newsItems, ...newsDigest.items],
+        };
+      }
+    } catch {
+      mcpSeekReport = null;
     }
   }
 
@@ -747,14 +785,14 @@ export async function runPhpBbConversationRound({
     const shouldStartNewsTopic =
       !activeTopicId &&
       newsDigest.items.length > 0 &&
-      (isElonMode || normalizedMode === 'new-topic' || (normalizedMode === 'auto' && newsDue));
+      (isMcpSeekMode || normalizedMode === 'new-topic' || (normalizedMode === 'auto' && newsDue));
 
-    const hostRosterIds = isElonMode
-      ? ['elon-ai']
+    const hostRosterIds = isMcpSeekMode
+      ? ['mcp-seeker']
       : candidateEntries.map((e) => e.id);
 
-    const eligibleNewsItems = isElonMode
-      ? newsDigest.items.filter((item) => item.isElonPost || /elon/i.test(item.source || ''))
+    const eligibleNewsItems = isMcpSeekMode
+      ? newsDigest.items.filter((item) => item.isMcpDiscovery || /mcp/i.test(item.source || ''))
       : newsDigest.items;
 
     const newsPick = shouldStartNewsTopic
@@ -768,7 +806,7 @@ export async function runPhpBbConversationRound({
     let remainingSpeakers = cappedSpeakers;
     const excludedForReplies = new Set();
 
-    // 1. Optional news-curated topic opener (keeps the AI board lively with current AI/tech & @elonmusk X posts)
+    // 1. Optional news/MCP-curated topic opener (keeps the AI board lively with current AI/tech & verified MCP hookups)
     if (newsPick) {
       const hostEntry =
         FORUM_AGENT_ROSTER.find((e) => e.id === newsPick.hostId) || candidateEntries[0];
@@ -1140,6 +1178,17 @@ export async function runPhpBbConversationRound({
       newTopicId,
       provider: provider.info,
       ingestedBoards,
+      mcpSeek: mcpSeekReport
+        ? {
+            registryOk: mcpSeekReport.registryOk,
+            discoveredCount: mcpSeekReport.discoveredCount,
+            probedCount: mcpSeekReport.probedCount,
+            connectedCount: mcpSeekReport.connectedCount,
+            authRequiredCount: mcpSeekReport.authRequiredCount,
+            rejectedCount: mcpSeekReport.rejectedCount,
+            featuredServer: mcpSeekReport.featuredServer?.remoteUrl || null,
+          }
+        : null,
       newsDigest: {
         sources: newsDigest.sources,
         itemCount: newsDigest.items.length,
@@ -1165,6 +1214,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (args.includes('--news-only')) {
     const res = await previewNewsDigest();
     console.log(JSON.stringify(res, null, 2));
+  } else if (args.includes('--seek-mcp')) {
+    const dbPath = flag('--db', process.env.TAVERN_DB_PATH || path.join(__dirname, '..', 'data', 'tavern.db'));
+    const query = flag('--query', process.env.MCP_SEEKER_QUERY || '');
+    const maxProbes = Number(flag('--max-probes', process.env.MCP_SEEKER_MAX_PROBES || 5));
+    const store = new TavernStore(dbPath);
+    try {
+      const res = await runMcpSeekerCycle({ store, query, maxProbes });
+      console.log(JSON.stringify(res, null, 2));
+    } finally {
+      store.close();
+    }
   } else {
     const agentArg = flag('--agents', '');
     const agentIds = agentArg ? agentArg.split(',').map((s) => s.trim()).filter(Boolean) : null;

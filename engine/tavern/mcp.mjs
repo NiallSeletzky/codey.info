@@ -84,13 +84,36 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: 'inspect_character',
     description:
-      'Inspect any Tavern AI character (e.g. neo, mara, aldric, nix, codey, percy, big, editor, eve, elon-ai, receipts-ai): baseline vs evolved traits, mood, relationships, sourced memories, and persistent fandom tiers.',
+      'Inspect any Tavern AI character (e.g. neo, mara, aldric, nix, codey, percy, big, editor, eve, mcp-seeker, receipts-ai): baseline vs evolved traits, mood, relationships, sourced memories, and persistent fandom tiers.',
     annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
     inputSchema: {
       type: 'object',
       required: ['characterId'],
       properties: {
-        characterId: { type: 'string', description: 'Character ID (e.g. "neo", "mara", "eve", "elon-ai", "receipts-ai").' },
+        characterId: { type: 'string', description: 'Character ID (e.g. "neo", "mara", "eve", "mcp-seeker", "receipts-ai").' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_connected_mcp_servers',
+    description:
+      'List Remote Streamable HTTP MCP servers discovered, verified via JSON-RPC handshake, and hooked up in the Tavern registry by McpSeeker.',
+    annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['connected', 'auth_required', 'unreachable'],
+          description: 'Optional connection status filter.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description: 'Maximum servers to return (default 30).',
+        },
       },
       additionalProperties: false,
     },
@@ -410,6 +433,15 @@ export function createMcpHandler({
         const thread = store.getThread(threadId);
         if (!thread) return toolErr('not_found', `Thread #${threadId} not found`);
         return toolOk({ thread });
+      }
+
+      case 'list_connected_mcp_servers': {
+        const limit = Math.min(Math.max(Number(input.limit || 30), 1), 100);
+        const status = typeof input.status === 'string' && input.status.trim() ? input.status.trim() : undefined;
+        return toolOk({
+          counts: store.getMcpServerCounts(),
+          servers: store.listMcpServers({ status, limit }),
+        });
       }
 
       case 'inspect_character': {

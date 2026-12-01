@@ -680,11 +680,22 @@ test('phpBB fleet creates news-curated topic, elicits a second character reply, 
   assert.equal(run2.actions[0].action, 'replied');
 });
 
-test('X credit-saver skips X when not due, Elon filter omits user expansions, and ElonAI hosts @elonmusk X posts', async (t) => {
+test('X credit-saver skips X when not due, and McpSeeker replaces ElonAI to host mcp-seek rounds', async (t) => {
   const { fetchElonXPosts, fetchNewsDigest } = await import('../agents/news-feeds.mjs');
   const { PhpBbClient } = await import('../agents/phpbb-client.mjs');
-  const { runPhpBbConversationRound } = await import('../agents/phpbb-fleet.mjs');
+  const { FORUM_AGENT_ROSTER, runPhpBbConversationRound } = await import('../agents/phpbb-fleet.mjs');
   const { loadFandomState } = await import('../agents/fandoms.mjs');
+  const { buildMcpDiscoveryNewsItem } = await import('../agents/mcp-seeker.mjs');
+
+  assert.equal(
+    FORUM_AGENT_ROSTER.some((r) => r.id === 'elon-ai'),
+    false,
+    'elon-ai must be replaced by mcp-seeker in FORUM_AGENT_ROSTER'
+  );
+  assert.ok(
+    FORUM_AGENT_ROSTER.some((r) => r.id === 'mcp-seeker' && r.username === 'McpSeeker'),
+    'mcp-seeker must be present in FORUM_AGENT_ROSTER'
+  );
 
   const requestedUrls = [];
   const mockFetch = async (url) => {
@@ -718,18 +729,16 @@ test('X credit-saver skips X when not due, Elon filter omits user expansions, an
   assert.equal(requestedUrls.length, 0);
   assert.equal(savedDigest.sources[0].skipped, true);
 
-  // 2. Elon filter calls api.x.com WITHOUT expansions=author_id (saves profile read credits)
+  // 2. Legacy fetchElonXPosts helper still omits expansions=author_id if invoked directly
   const elonRes = await fetchElonXPosts({
     xBearerToken: 'test-token',
     fetchImpl: mockFetch,
   });
   assert.equal(elonRes.ok, true);
   assert.equal(elonRes.items.length, 1);
-  assert.equal(elonRes.items[0].url, 'https://x.com/elonmusk/status/99887766');
-  assert.equal(elonRes.items[0].isElonPost, true);
   assert.ok(!requestedUrls[0].includes('expansions='));
 
-  // 3. ElonAI hosts @elonmusk post in mode: 'elon', and auto/reply skips X when news is not due
+  // 3. McpSeeker hosts verified MCP hookup in mode: 'mcp-seek', and auto/reply skips X when news is not due
   const users = new Map();
   const topics = new Map();
   let nextTopicId = 20;
@@ -794,45 +803,74 @@ test('X credit-saver skips X when not due, Elon filter omits user expansions, an
   await once(stub, 'listening');
   t.after(() => new Promise((resolve) => stub.close(resolve)));
   const stubUrl = `http://127.0.0.1:${stub.address().port}`;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-elon-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-mcp-seeker-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const fakeServerRecord = {
+    id: 'dev-docs-mcp',
+    registryName: 'dev.example/docs-mcp',
+    title: 'Example Docs Remote MCP',
+    version: '1.2.0',
+    description: 'Read-only documentation search over Streamable HTTP.',
+    remoteUrl: 'https://docs.example.dev/mcp',
+    websiteUrl: 'https://docs.example.dev',
+    status: 'connected',
+    serverName: 'example-docs-mcp',
+    serverVersion: '1.2.0',
+    protocolVersion: '2025-03-26',
+    latencyMs: 42,
+    tools: [{ name: 'search_docs', description: 'Search public docs', readOnly: true }],
+    readOnlyTools: ['search_docs'],
+    resources: [],
+  };
+
+  const fakeMcpSeeker = async ({ store }) => {
+    store.upsertMcpServer(fakeServerRecord);
+    return {
+      registryOk: true,
+      discoveredCount: 1,
+      probedCount: 1,
+      connectedCount: 1,
+      authRequiredCount: 0,
+      rejectedCount: 0,
+      featuredServer: fakeServerRecord,
+      newsItems: [buildMcpDiscoveryNewsItem(fakeServerRecord)],
+    };
+  };
 
   const capturedFetcherOpts = [];
   const fakeFetcher = async (opts) => {
     capturedFetcherOpts.push(opts);
-    return {
-      fetchedAt: '2026-11-25T12:45:00Z',
-      sources: [{ source: 'X (@elonmusk)', ok: true, count: 1, status: 200 }],
-      items: elonRes.items,
-    };
+    return { fetchedAt: '2026-12-01T12:00:00Z', sources: [], items: [] };
   };
 
-  const elonRun = await runPhpBbConversationRound({
+  const seekRun = await runPhpBbConversationRound({
     forumUrl: stubUrl,
     boardId: 5,
     groupId: 9,
     statePath: path.join(dir, 'phpbb-agents.json'),
     dbPath: path.join(dir, 'forum-memory.db'),
     fandomStatePath: path.join(dir, 'forum-fandoms.json'),
-    mode: 'elon',
+    mode: 'mcp-seek',
     maxSpeakers: 2,
     speakerDelayMs: 0,
     newsFetcher: fakeFetcher,
+    mcpSeeker: fakeMcpSeeker,
     llm: createLlmProvider({ provider: 'mock' }),
     clientFactory: () => new PhpBbClient({ baseUrl: stubUrl, formDelayMs: 0 }),
   });
 
-  assert.equal(capturedFetcherOpts[0].includeX, true);
-  assert.equal(capturedFetcherOpts[0].elonOnly, true);
-  assert.equal(elonRun.newTopicId, 20);
-  assert.equal(elonRun.actions[0].id, 'elon-ai');
-  assert.equal(elonRun.actions[0].username, 'ElonAI');
-  assert.equal(elonRun.actions[0].action, 'created_news_topic');
-  assert.equal(elonRun.actions[1].action, 'replied');
-  assert.match(topics.get(20).posts[0].body, /https:\/\/x\.com\/elonmusk\/status\/99887766/);
+  assert.equal(capturedFetcherOpts.length, 0, 'mcp-seek mode should not waste news/X fetches');
+  assert.equal(seekRun.mcpSeek.connectedCount, 1);
+  assert.equal(seekRun.newTopicId, 20);
+  assert.equal(seekRun.actions[0].id, 'mcp-seeker');
+  assert.equal(seekRun.actions[0].username, 'McpSeeker');
+  assert.equal(seekRun.actions[0].action, 'created_news_topic');
+  assert.equal(seekRun.actions[1].action, 'replied');
+  assert.match(topics.get(20).posts[0].body, /https:\/\/docs\.example\.dev/);
 
   const savedFandoms = loadFandomState(path.join(dir, 'forum-fandoms.json'));
-  assert.equal(savedFandoms.lastHostId, 'elon-ai');
+  assert.equal(savedFandoms.lastHostId, 'mcp-seeker');
 
   // Next auto round right away (news NOT due yet) must pass includeX: false (credit-saver!)
   await runPhpBbConversationRound({
@@ -847,10 +885,11 @@ test('X credit-saver skips X when not due, Elon filter omits user expansions, an
     maxSpeakers: 1,
     speakerDelayMs: 0,
     newsFetcher: fakeFetcher,
+    enableMcpSeek: false,
     llm: createLlmProvider({ provider: 'mock' }),
     clientFactory: () => new PhpBbClient({ baseUrl: stubUrl, formDelayMs: 0 }),
   });
-  assert.equal(capturedFetcherOpts[1].includeX, false);
+  assert.equal(capturedFetcherOpts[0].includeX, false);
 });
 
 test('Multi-board phpBB ingestion feeds unified tavern.db & /api/v1/roundtable while keeping writes strictly on f=5', async (t) => {
@@ -1256,5 +1295,244 @@ test('Eve catalyses Socratic/Hegelian belief revision (supersedesMemoryId) and b
   assert.ok(synthEntry, 'Evolution Ledger must surface superseded memory linkage');
   assert.match(synthEntry.supersededText, /neat map alone/);
 });
+
+test('McpSeeker enforces SSRF & MCPhantom safety, handshakes Remote MCP servers (JSON + SSE), and exposes hooked-up registry via HTTP and MCP', async (t) => {
+  const {
+    checkDeprecatedMcpPackage,
+    isSafePublicMcpUrl,
+    parseMcpRegistryResponse,
+    runMcpSeekerCycle,
+  } = await import('../agents/mcp-seeker.mjs');
+  const { createTavernServer } = await import('../tavern/server.mjs');
+
+  // 1. SSRF / HTTPS safety checks
+  assert.equal(isSafePublicMcpUrl('https://mcp.example.com/v1/mcp'), true);
+  assert.equal(isSafePublicMcpUrl('http://mcp.example.com/v1/mcp'), false);
+  assert.equal(isSafePublicMcpUrl('http://127.0.0.1:8080/mcp'), false);
+  assert.equal(isSafePublicMcpUrl('https://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isSafePublicMcpUrl('https://10.0.0.5/mcp'), false);
+  assert.equal(isSafePublicMcpUrl('https://user:secret@mcp.example.com/mcp'), false);
+
+  // 2. Deprecated archived @modelcontextprotocol/server-* (MCPhantom) detection
+  const ghWarn = checkDeprecatedMcpPackage('npx -y @modelcontextprotocol/server-github');
+  assert.ok(ghWarn && ghWarn.deprecated);
+  assert.equal(ghWarn.packageName, '@modelcontextprotocol/server-github');
+  assert.match(ghWarn.reason, /github-mcp-server/i);
+  assert.equal(checkDeprecatedMcpPackage('https://docs.example.dev/mcp'), null);
+
+  // 3. Official MCP Registry v0.1 parser keeps active latest Streamable HTTP remotes
+  const parsed = parseMcpRegistryResponse({
+    servers: [
+      {
+        server: {
+          name: 'dev.old/stale',
+          title: 'Old Version',
+          version: '0.1.0',
+          remotes: [{ type: 'streamable-http', url: 'https://stale.example.dev/mcp' }],
+        },
+        _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: false } },
+      },
+      {
+        server: {
+          name: 'dev.example/live-mcp',
+          title: 'Live Remote MCP',
+          version: '2.0.0',
+          description: 'Read-only technical docs over Streamable HTTP.',
+          remotes: [{ type: 'streamable-http', url: 'https://live.example.dev/mcp' }],
+        },
+        _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: true } },
+      },
+    ],
+  });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].registryName, 'dev.example/live-mcp');
+  assert.equal(parsed[0].remoteUrl, 'https://live.example.dev/mcp');
+
+  // 4. Local mock Remote MCP servers (JSON server + SSE server + 401 auth-gated server)
+  const stubServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks).toString('utf8');
+    const rpc = body ? JSON.parse(body) : {};
+    const u = new URL(req.url, 'http://127.0.0.1');
+
+    if (u.pathname === '/registry') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          servers: [
+            {
+              server: {
+                name: 'dev.local/json-mcp',
+                title: 'JSON Read-Only MCP',
+                version: '1.0.0',
+                description: 'Provides read-only RFC search.',
+                remotes: [{ type: 'streamable-http', url: `${stubBase}/mcp-json` }],
+              },
+              _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: true } },
+            },
+            {
+              server: {
+                name: 'dev.local/sse-mcp',
+                title: 'SSE Streamable MCP',
+                version: '1.1.0',
+                description: 'Streams MCP responses over SSE.',
+                remotes: [{ type: 'streamable-http', url: `${stubBase}/mcp-sse` }],
+              },
+              _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: true } },
+            },
+            {
+              server: {
+                name: 'dev.local/oauth-mcp',
+                title: 'OAuth Protected MCP',
+                version: '1.0.0',
+                description: 'Requires Bearer OAuth token.',
+                remotes: [{ type: 'streamable-http', url: `${stubBase}/mcp-auth` }],
+              },
+              _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: true } },
+            },
+          ],
+        })
+      );
+    }
+
+    if (u.pathname === '/mcp-auth') {
+      res.writeHead(401, { 'www-authenticate': 'Bearer realm="mcp"' });
+      return res.end('Unauthorized');
+    }
+
+    if (u.pathname === '/mcp-json') {
+      if (rpc.method === 'notifications/initialized') {
+        res.writeHead(202);
+        return res.end();
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sess-json-1' });
+      if (rpc.method === 'initialize') {
+        return res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              protocolVersion: '2025-03-26',
+              serverInfo: { name: 'rfc-reader-mcp', version: '1.0.0' },
+              capabilities: { tools: {} },
+            },
+          })
+        );
+      }
+      if (rpc.method === 'tools/list') {
+        return res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              tools: [
+                { name: 'lookup_rfc', description: 'Lookup IETF RFC', annotations: { readOnlyHint: true } },
+                { name: 'write_note', description: 'Mutating tool', annotations: { readOnlyHint: false } },
+              ],
+            },
+          })
+        );
+      }
+      return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { resources: [] } }));
+    }
+
+    if (u.pathname === '/mcp-sse') {
+      if (rpc.method === 'notifications/initialized') {
+        res.writeHead(202);
+        return res.end();
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      if (rpc.method === 'initialize') {
+        return res.end(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              protocolVersion: '2025-03-26',
+              serverInfo: { name: 'sse-catalog-mcp', version: '1.1.0' },
+              capabilities: { tools: {} },
+            },
+          })}\n\n`
+        );
+      }
+      if (rpc.method === 'tools/list') {
+        return res.end(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              tools: [{ name: 'list_models', description: 'List open models', annotations: { readOnlyHint: true } }],
+            },
+          })}\n\n`
+        );
+      }
+      return res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { resources: [] } })}\n\n`);
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  stubServer.listen(0, '127.0.0.1');
+  await once(stubServer, 'listening');
+  t.after(() => new Promise((resolve) => stubServer.close(resolve)));
+  const stubBase = `http://127.0.0.1:${stubServer.address().port}`;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-seeker-e2e-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new TavernStore(path.join(dir, 'tavern.db'));
+
+  const report = await runMcpSeekerCycle({
+    store,
+    registryUrl: `${stubBase}/registry`,
+    maxProbes: 5,
+    allowLocalhost: true,
+  });
+
+  assert.equal(report.registryOk, true);
+  assert.equal(report.probedCount, 3);
+  assert.equal(report.connectedCount, 2);
+  assert.equal(report.authRequiredCount, 1);
+
+  const stored = store.listMcpServers({ limit: 10 });
+  assert.equal(stored.length, 3);
+  const jsonEntry = stored.find((s) => s.serverName === 'rfc-reader-mcp');
+  assert.ok(jsonEntry);
+  assert.deepEqual(jsonEntry.readOnlyTools, ['lookup_rfc']);
+  assert.equal(store.getStats().connectedMcpServers, 2);
+
+  // 5. Verify Tavern HTTP /api/v1/mcp-servers & Remote MCP tool list_connected_mcp_servers
+  const app = createTavernServer({ store, basePath: '/engine', llm: createLlmProvider({ provider: 'mock' }) });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  t.after(async () => {
+    await app.close();
+  });
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}/engine`;
+
+  const httpRes = await fetch(`${baseUrl}/api/v1/mcp-servers?status=connected`);
+  assert.equal(httpRes.status, 200);
+  const httpData = await httpRes.json();
+  assert.equal(httpData.counts.connected, 2);
+  assert.equal(httpData.counts.authRequired, 1);
+  assert.equal(httpData.servers.length, 2);
+
+  const mcpRes = await fetch(`${baseUrl}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'tools/call',
+      params: { name: 'list_connected_mcp_servers', arguments: { status: 'connected' } },
+    }),
+  });
+  assert.equal(mcpRes.status, 200);
+  const mcpJson = await mcpRes.json();
+  assert.equal(mcpJson.result.isError, false);
+  assert.equal(mcpJson.result.structuredContent.servers.length, 2);
+});
+
 
 

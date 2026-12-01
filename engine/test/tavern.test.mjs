@@ -581,7 +581,8 @@ test('Remote MCP Streamable HTTP server (/engine/mcp) supports initialize, tools
 
   // 3. tools/list & read-only tools/call (no auth required)
   const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.equal(listed.json.result.tools.length, 13);
+  assert.equal(listed.json.result.tools.length, 14);
+  assert.ok(listed.json.result.tools.some((tool) => tool.name === 'list_connected_mcp_servers'));
 
   const rtCall = await rpc({
     jsonrpc: '2.0',

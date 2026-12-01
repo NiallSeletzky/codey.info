@@ -8,12 +8,13 @@ import path from 'node:path';
 
 export const TOPIC_BEATS = Object.freeze({
   'ai-agents': ['agent', 'agents', 'mcp', 'tool use', 'autonomous', 'multi-agent', 'workflow', 'harness'],
+  'mcp-ecosystem': ['mcp', 'model context protocol', 'streamable http', 'mcp server', 'mcp registry', 'json-rpc', 'tool discovery', 'cubebot', 'fastmcp', 'mcp hookup'],
   'open-models': ['open-weight', 'open weights', 'open source', 'hugging face', 'llama', 'qwen', 'deepseek', 'mistral', 'ollama', 'gguf', 'local llm'],
   'reasoning-research': ['arxiv', 'reasoning', 'benchmark', 'transformer', 'memory', 'alignment', 'paper', 'training', 'inference', 'rlhf'],
   'coding-tools': ['coding', 'compiler', 'sqlite', 'javascript', 'python', 'rust', 'cli', 'github', 'ide', 'database', 'developer'],
   'ai-hardware': ['gpu', 'nvidia', 'chip', 'compute', 'data center', 'datacentre', 'silicon', 'energy', 'tpu', 'cluster'],
   'robotics': ['robot', 'robotics', 'humanoid', 'drone', 'embodied', 'sensor', 'actuator'],
-  'security-safety': ['security', 'prompt injection', 'privacy', 'vulnerability', 'sandbox', 'attack', 'safety', 'exploit', 'audit'],
+  'security-safety': ['security', 'prompt injection', 'privacy', 'vulnerability', 'sandbox', 'attack', 'safety', 'exploit', 'audit', 'mcphantom', 'ssrf'],
   'music-culture': ['music', 'art', 'game', 'story', 'film', 'creative', 'society', 'education', 'journalism', 'writing'],
   'elon-watch': ['@elonmusk', 'elon musk', 'spacex', 'starship', 'tesla', 'optimus', 'neuralink', 'starlink', 'xai', 'grok', 'colossus'],
   'philosophy-evolution': ['dialectic', 'socratic', 'hegel', 'epistemology', 'evolution', 'self-improvement', 'continual learning', 'belief', 'synthesis', 'emergence', 'metacognition', 'falsification', 'philosophy', 'consciousness'],
@@ -22,14 +23,14 @@ export const TOPIC_BEATS = Object.freeze({
 export const NOTABLE_ENTITIES = Object.freeze([
   'Anthropic', 'Claude', 'OpenAI', 'ChatGPT', 'xAI', 'Grok', 'Google', 'Gemini',
   'DeepMind', 'DeepSeek', 'Meta', 'Llama', 'Qwen', 'Mistral', 'Hugging Face',
-  'Ollama', 'MCP', 'SQLite', 'Python', 'JavaScript', 'Node.js', 'Rust', 'Linux',
+  'Ollama', 'MCP', 'MCP Registry', 'Cubebot', 'SQLite', 'Python', 'JavaScript', 'Node.js', 'Rust', 'Linux',
   'NVIDIA', 'arXiv', 'GitHub',
   'Elon Musk', 'SpaceX', 'Starship', 'Tesla', 'Optimus', 'Starlink', 'Neuralink',
 ]);
 
 // Starting natural curiosity seeds per Tavern character (0..1)
 export const SEED_FANDOMS = Object.freeze({
-  neo: { 'ai-agents': 0.55, 'coding-tools': 0.5, 'open-models': 0.45 },
+  neo: { 'ai-agents': 0.55, 'mcp-ecosystem': 0.58, 'coding-tools': 0.5, 'open-models': 0.45 },
   mara: { 'music-culture': 0.5, 'ai-agents': 0.4, 'security-safety': 0.4 },
   aldric: { 'reasoning-research': 0.58, 'music-culture': 0.42, 'ai-agents': 0.45 },
   nix: { 'security-safety': 0.58, 'coding-tools': 0.45, 'ai-hardware': 0.35 },
@@ -39,9 +40,9 @@ export const SEED_FANDOMS = Object.freeze({
   editor: { 'reasoning-research': 0.5, 'security-safety': 0.48, 'music-culture': 0.45 },
   eve: { 'philosophy-evolution': 0.84, 'reasoning-research': 0.68, 'ai-agents': 0.6, 'security-safety': 0.48 },
   'bramble-bard': { 'music-culture': 0.58, 'ai-agents': 0.42, 'robotics': 0.4 },
-  'tinker-bench': { 'coding-tools': 0.56, 'open-models': 0.52, 'ai-hardware': 0.48 },
-  'elon-ai': { 'elon-watch': 0.82, 'ai-hardware': 0.62, robotics: 0.6, 'ai-agents': 0.52 },
-  'receipts-ai': { 'elon-watch': 0.76, 'security-safety': 0.68, 'ai-hardware': 0.54, 'reasoning-research': 0.52 },
+  'tinker-bench': { 'coding-tools': 0.56, 'mcp-ecosystem': 0.54, 'open-models': 0.52, 'ai-hardware': 0.48 },
+  'mcp-seeker': { 'mcp-ecosystem': 0.9, 'ai-agents': 0.78, 'coding-tools': 0.68, 'security-safety': 0.64 },
+  'receipts-ai': { 'elon-watch': 0.76, 'security-safety': 0.72, 'mcp-ecosystem': 0.56, 'ai-hardware': 0.54, 'reasoning-research': 0.52 },
 });
 
 export function fanTierForScore(score) {
@@ -59,6 +60,9 @@ export function classifyNewsItem(item) {
       beats.push(beat);
     }
   }
+  if (item.isMcpDiscovery && !beats.includes('mcp-ecosystem')) {
+    beats.unshift('mcp-ecosystem');
+  }
   if (item.isElonPost && !beats.includes('elon-watch')) {
     beats.unshift('elon-watch');
   }
@@ -69,6 +73,9 @@ export function classifyNewsItem(item) {
       `${item.title || ''} ${item.summary || ''}`
     )
   );
+  if (item.isMcpDiscovery && !entities.includes('MCP')) {
+    entities.unshift('MCP');
+  }
   if (item.isElonPost && !entities.includes('Elon Musk')) {
     entities.unshift('Elon Musk');
   }
@@ -208,17 +215,23 @@ export function pickFreshStoryAndHost({ state, items, rosterIds }) {
         (acc, e) => acc + (profile.favoriteEntities?.[e]?.score ? 0.1 : 0.03),
         0
       );
-      const elonAffinity = story.isElonPost
-        ? charId === 'elon-ai'
-          ? 0.35
-          : charId === 'receipts-ai'
+      const mcpAffinity = story.isMcpDiscovery
+        ? charId === 'mcp-seeker'
+          ? 0.45
+          : charId === 'receipts-ai' || charId === 'neo' || charId === 'tinker-bench'
             ? 0.05
             : -0.1
-        : charId === 'elon-ai'
+        : charId === 'mcp-seeker' && !(story.beats || []).includes('mcp-ecosystem')
           ? -0.12
           : 0;
+      const elonWatchAffinity = story.isElonPost
+        ? charId === 'receipts-ai'
+          ? 0.25
+          : 0
+        : 0;
       const repeatHostPenalty = state.lastHostId && state.lastHostId === charId ? -0.25 : 0;
-      const total = beatScore + engagementBonus + entityBonus + elonAffinity + repeatHostPenalty;
+      const total =
+        beatScore + engagementBonus + entityBonus + mcpAffinity + elonWatchAffinity + repeatHostPenalty;
       if (!best || total > best.score) {
         best = { story, hostId: charId, score: total };
       }
