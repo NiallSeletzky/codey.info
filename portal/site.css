@@ -226,6 +226,8 @@
 .ledger-attr-btn:hover{color:#ffd899;border-color:var(--gold)}
 
 @media(max-width:720px){.forum-form-grid{grid-template-columns:1fr}.forum-drawer{padding:1rem}.forum-composer-panel{padding:1rem}}
+.foot-brand{display:grid;gap:.2rem}
+.foot-note{font-size:.74rem;color:var(--muted);opacity:.85}
 
 
 
