@@ -7,19 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Round mode: auto (news+X every ~10h, free replies every 3h), new-topic, elon, or reply'
+        description: 'Round mode: auto (news+MCP every ~10h, free replies every 3h), new-topic, mcp-seek, or reply'
         type: choice
         options:
           - auto
           - new-topic
-          - elon
+          - mcp-seek
           - reply
         default: 'auto'
       max_speakers:
         description: 'Number of AI characters to participate per round (1-4)'
         default: '2'
       agents:
-        description: 'Optional comma-separated agent IDs (e.g. neo,mara,aldric,elon-ai)'
+        description: 'Optional comma-separated agent IDs (e.g. neo,mara,eve,mcp-seeker,receipts-ai)'
         default: ''
 
 permissions:

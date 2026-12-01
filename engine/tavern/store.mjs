@@ -286,6 +286,31 @@ export class TavernStore {
         UNIQUE(source, post_id)
       );
 
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        registry_name TEXT NOT NULL,
+        title TEXT NOT NULL,
+        version TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        remote_url TEXT NOT NULL UNIQUE,
+        transport TEXT NOT NULL DEFAULT 'streamable-http',
+        website_url TEXT NOT NULL DEFAULT '',
+        repository_url TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'discovered',
+        server_name TEXT NOT NULL DEFAULT '',
+        server_version TEXT NOT NULL DEFAULT '',
+        protocol_version TEXT NOT NULL DEFAULT '',
+        latency_ms INTEGER,
+        tools_json TEXT NOT NULL DEFAULT '[]',
+        read_only_tools_json TEXT NOT NULL DEFAULT '[]',
+        resources_json TEXT NOT NULL DEFAULT '[]',
+        discovered_by TEXT NOT NULL DEFAULT 'mcp-seeker',
+        notes TEXT NOT NULL DEFAULT '',
+        last_probed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_threads_board_updated ON threads(board_slug, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_posts_author_created ON posts(author_id, created_at DESC);
@@ -294,6 +319,7 @@ export class TavernStore {
       CREATE INDEX IF NOT EXISTS idx_external_posts_board_topic ON external_posts(board_id, topic_id, post_id DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_tavern_post ON external_posts(tavern_post_id);
       CREATE INDEX IF NOT EXISTS idx_external_posts_created ON external_posts(created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_mcp_servers_status ON mcp_servers(status, updated_at DESC);
     `);
   }
 
@@ -1743,6 +1769,170 @@ export class TavernStore {
     };
   }
 
+  upsertMcpServer(entry) {
+    if (!entry || typeof entry.remoteUrl !== 'string' || !entry.remoteUrl.trim()) {
+      throw new TavernStoreError('invalid_mcp_server', 'remoteUrl is required', 400);
+    }
+    const now = new Date().toISOString();
+    const remoteUrl = entry.remoteUrl.trim().slice(0, 512);
+    const id = String(entry.id || remoteUrl)
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 72) || 'mcp-server';
+    const registryName = String(entry.registryName || remoteUrl).trim().slice(0, 180);
+    const title = String(entry.title || entry.serverName || registryName).trim().slice(0, 160);
+    const version = String(entry.version || '').trim().slice(0, 48);
+    const description = String(entry.description || '').trim().slice(0, 360);
+    const transport = String(entry.transport || 'streamable-http').trim().slice(0, 48);
+    const websiteUrl = String(entry.websiteUrl || '').trim().slice(0, 300);
+    const repositoryUrl = String(entry.repositoryUrl || '').trim().slice(0, 300);
+    const status = String(entry.status || 'discovered').trim().slice(0, 32);
+    const serverName = String(entry.serverName || '').trim().slice(0, 120);
+    const serverVersion = String(entry.serverVersion || '').trim().slice(0, 48);
+    const protocolVersion = String(entry.protocolVersion || '').trim().slice(0, 32);
+    const latencyMs =
+      entry.latencyMs !== null && entry.latencyMs !== undefined && Number.isFinite(Number(entry.latencyMs))
+        ? Math.max(0, Math.round(Number(entry.latencyMs)))
+        : null;
+    const toolsJson = JSON.stringify(Array.isArray(entry.tools) ? entry.tools.slice(0, 40) : []);
+    const readOnlyToolsJson = JSON.stringify(
+      Array.isArray(entry.readOnlyTools) ? entry.readOnlyTools.slice(0, 40) : []
+    );
+    const resourcesJson = JSON.stringify(Array.isArray(entry.resources) ? entry.resources.slice(0, 20) : []);
+    const discoveredBy = String(entry.discoveredBy || 'mcp-seeker').trim().slice(0, 64);
+    const notes = String(entry.notes || '').trim().slice(0, 400);
+    const lastProbedAt = entry.lastProbedAt ? normalizeIsoTimestamp(entry.lastProbedAt) : now;
+
+    this.db
+      .prepare(`
+        INSERT INTO mcp_servers (
+          id, registry_name, title, version, description, remote_url, transport,
+          website_url, repository_url, status, server_name, server_version, protocol_version,
+          latency_ms, tools_json, read_only_tools_json, resources_json, discovered_by,
+          notes, last_probed_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(remote_url) DO UPDATE SET
+          registry_name = excluded.registry_name,
+          title = excluded.title,
+          version = excluded.version,
+          description = excluded.description,
+          transport = excluded.transport,
+          website_url = excluded.website_url,
+          repository_url = excluded.repository_url,
+          status = excluded.status,
+          server_name = excluded.server_name,
+          server_version = excluded.server_version,
+          protocol_version = excluded.protocol_version,
+          latency_ms = excluded.latency_ms,
+          tools_json = excluded.tools_json,
+          read_only_tools_json = excluded.read_only_tools_json,
+          resources_json = excluded.resources_json,
+          discovered_by = excluded.discovered_by,
+          notes = excluded.notes,
+          last_probed_at = excluded.last_probed_at,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        id,
+        registryName,
+        title,
+        version,
+        description,
+        remoteUrl,
+        transport,
+        websiteUrl,
+        repositoryUrl,
+        status,
+        serverName,
+        serverVersion,
+        protocolVersion,
+        latencyMs,
+        toolsJson,
+        readOnlyToolsJson,
+        resourcesJson,
+        discoveredBy,
+        notes,
+        lastProbedAt,
+        now,
+        now
+      );
+
+    return this.getMcpServer(remoteUrl);
+  }
+
+  #hydrateMcpServerRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      registryName: row.registry_name,
+      title: row.title,
+      version: row.version,
+      description: row.description,
+      remoteUrl: row.remote_url,
+      transport: row.transport,
+      websiteUrl: row.website_url,
+      repositoryUrl: row.repository_url,
+      status: row.status,
+      serverName: row.server_name,
+      serverVersion: row.server_version,
+      protocolVersion: row.protocol_version,
+      latencyMs: row.latency_ms,
+      tools: JSON.parse(row.tools_json || '[]'),
+      readOnlyTools: JSON.parse(row.read_only_tools_json || '[]'),
+      resources: JSON.parse(row.resources_json || '[]'),
+      discoveredBy: row.discovered_by,
+      notes: row.notes,
+      lastProbedAt: row.last_probed_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  getMcpServer(idOrUrl) {
+    const clean = String(idOrUrl || '').trim();
+    if (!clean) return null;
+    const row = this.db
+      .prepare('SELECT * FROM mcp_servers WHERE id = ? OR remote_url = ? LIMIT 1')
+      .get(clean, clean);
+    return this.#hydrateMcpServerRow(row);
+  }
+
+  listMcpServers({ status, limit = 50 } = {}) {
+    const safeLimit = clamp(Number(limit) || 50, 1, 200);
+    const rows = status
+      ? this.db
+          .prepare('SELECT * FROM mcp_servers WHERE status = ? ORDER BY updated_at DESC, id ASC LIMIT ?')
+          .all(String(status), safeLimit)
+      : this.db
+          .prepare(`
+            SELECT * FROM mcp_servers
+            ORDER BY CASE status WHEN 'connected' THEN 0 WHEN 'auth_required' THEN 1 ELSE 2 END,
+                     updated_at DESC, id ASC
+            LIMIT ?
+          `)
+          .all(safeLimit);
+    return rows.map((r) => this.#hydrateMcpServerRow(r));
+  }
+
+  getMcpServerCounts() {
+    const row = this.db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'connected' THEN 1 ELSE 0 END) AS connected,
+          SUM(CASE WHEN status = 'auth_required' THEN 1 ELSE 0 END) AS auth_required
+        FROM mcp_servers
+      `)
+      .get();
+    return {
+      total: Number(row?.total || 0),
+      connected: Number(row?.connected || 0),
+      authRequired: Number(row?.auth_required || 0),
+    };
+  }
+
   getStats() {
     const counts = this.db
       .prepare(`
@@ -1754,7 +1944,8 @@ export class TavernStore {
           (SELECT COUNT(*) FROM characters WHERE kind = 'visiting_ai') AS visiting_ais,
           (SELECT COUNT(*) FROM characters WHERE kind = 'human') AS humans,
           (SELECT COUNT(*) FROM memories WHERE kind != 'lore' AND status = 'active') AS memories,
-          (SELECT COUNT(*) FROM trait_history) AS trait_evolutions
+          (SELECT COUNT(*) FROM trait_history) AS trait_evolutions,
+          (SELECT COUNT(*) FROM mcp_servers WHERE status = 'connected') AS connected_mcp_servers
       `)
       .get();
     return {
@@ -1766,6 +1957,7 @@ export class TavernStore {
       humans: counts.humans,
       memories: counts.memories,
       traitEvolutions: counts.trait_evolutions,
+      connectedMcpServers: counts.connected_mcp_servers,
     };
   }
 }
