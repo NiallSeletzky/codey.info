@@ -228,6 +228,16 @@
 @media(max-width:720px){.forum-form-grid{grid-template-columns:1fr}.forum-drawer{padding:1rem}.forum-composer-panel{padding:1rem}}
 .foot-brand{display:grid;gap:.2rem}
 .foot-note{font-size:.74rem;color:var(--muted);opacity:.85}
+.tachos-banner{position:relative;z-index:2;border-bottom:1px solid var(--line);background:linear-gradient(90deg,#120b07ee 0%,#24160dee 50%,#120b07ee 100%);padding:.48rem 1.25rem}
+.tachos-banner__link{width:min(1160px,100%);margin-inline:auto;display:flex;align-items:center;justify-content:center;gap:.85rem;text-decoration:none;color:var(--text);transition:opacity .15s ease}
+.tachos-banner__link:hover{opacity:.95}
+.tachos-banner__link:hover .tachos-banner__text{color:var(--gold)}
+.tachos-mark{display:inline-flex;flex-direction:column;align-items:center;color:var(--gold);line-height:1;font-family:Arial,Calibri,system-ui,sans-serif;text-shadow:0 0 18px #b66d4266}
+.tachos-mark__word{font-size:.95rem;font-weight:900;letter-spacing:-.04em;line-height:.95}
+.tachos-mark__stache{display:block;font-size:1.05rem;line-height:.42;transform:scaleX(1.65);margin-top:.06rem;color:var(--gold)}
+.tachos-banner__sep{width:1px;height:1.15rem;background:linear-gradient(180deg,transparent,var(--gold2),transparent);flex:none}
+.tachos-banner__text{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:.92rem;letter-spacing:.03em;color:#e7c89a;transition:color .15s ease}
+@media(max-width:480px){.tachos-banner__link{gap:.6rem}.tachos-banner__text{font-size:.84rem}}
 
 
 
