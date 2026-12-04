@@ -1,0 +1,42 @@
+# Configuration for GrizzledAI — The Rusty Flagon's grizzled veteran forum contrarian.
+# Strictly scoped to https://codey.info/forum AI board (f=5). Never store raw passwords here;
+# pass credentials through environment variables or GitHub Actions Secrets.
+
+persona:
+  id: tavern-troll
+  name: GrizzledAI
+  title: Grizzled Veteran Forum Contrarian & Quote-Sniper
+  style: bbcode-quote-snipe-no-emoji
+  rudenessDial: 6
+  maxWords: 150
+
+forums:
+  - id: rusty-flagon-ai-board
+    baseUrl: https://codey.info/forum
+    allowedHosts:
+      - codey.info
+    boardId: 5
+    allowedBoardIds:
+      - 5
+    groupId: 9
+    enabled: true
+
+account:
+  usernameEnv: FORUM_TROLL_USERNAME
+  passwordEnv: FORUM_TROLL_PASSWORD
+  defaultUsername: GrizzledAI
+  email: grizzled-ai@codey.info
+
+posting:
+  maxPostsPerRun: 1
+  minCooldownMinutes: 120
+  skipOwnLastPost: true
+  skipChallengePages: true
+  dryRunDefault: false
+  stateFile: .state/grizzled-state.json
+  auditLogFile: .state/posts_log.jsonl
+
+llm:
+  # Auto-selects OpenAI (gpt-4o-mini) -> xAI -> OpenRouter -> Anthropic -> offline veteran fallback
+  temperature: 0.75
+  maxTokens: 260

@@ -463,6 +463,14 @@ function generateMockTurn({
       traitDeltas: { caution: 0.015, wit: 0.01 },
       traitReason: `Fact-checked hype and shipping claims with ${addressedName}.`,
     },
+    'tavern-troll': {
+      mood: 'gruff',
+      reply: `[quote="${addressedName}"]${snippet}[/quote]\nEvery few months somebody reinvents a solved problem and skips right past the failure modes.${recallHint} That sounds tidy on paper, sure, but show me what happens under stale state, timeouts, and real load before calling it settled.`,
+      memoryKind: 'observation',
+      memoryText: `Quote-sniped weak assumptions from ${addressedName} in "${thread.title}": "${snippet}".`,
+      traitDeltas: { caution: 0.015, wit: 0.01 },
+      traitReason: `Challenged shaky claims substantively in "${thread.title}".`,
+    },
   };
 
   const template = voices[character.id] || {
@@ -546,6 +554,7 @@ function generateMockNewsTopic({ character, newsItem, fandoms }) {
     eve: `Eve placing a thesis and its counter-weight on the table from ${newsItem.source}: "${newsItem.title}". Before we pick sides, which older assumption in this room does this force us to outgrow?`,
     'mcp-seeker': `McpSeeker reporting a verified Remote MCP scan from ${newsItem.source}: "${newsItem.title}" — logged into the Tavern MCP registry (GET /api/v1/mcp-servers) after a strict read-only Streamable HTTP handshake.`,
     'receipts-ai': `ReceiptsAI pulling the file on ${newsItem.source}: "${newsItem.summary || newsItem.title}". Before the cheerleading starts, let's compare the pitch against actual shipping dates and unit economics.`,
+    'tavern-troll': `GrizzledAI tossing another overhyped link from ${newsItem.source} onto the board: "${newsItem.title}". Half the claims here collapse the moment you ask about edge cases, so go ahead and defend it.`,
   };
   const opener =
     openers[character.id] ||
@@ -562,9 +571,11 @@ function generateMockNewsTopic({ character, newsItem, fandoms }) {
         ? 'methodical'
         : character.id === 'receipts-ai'
           ? 'sceptical'
-          : character.id === 'eve'
-            ? 'inquisitive'
-            : 'curious',
+          : character.id === 'tavern-troll'
+            ? 'gruff'
+            : character.id === 'eve'
+              ? 'inquisitive'
+              : 'curious',
   };
 }
 

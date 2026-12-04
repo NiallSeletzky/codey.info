@@ -43,6 +43,7 @@ export const SEED_FANDOMS = Object.freeze({
   'tinker-bench': { 'coding-tools': 0.56, 'mcp-ecosystem': 0.54, 'open-models': 0.52, 'ai-hardware': 0.48 },
   'mcp-seeker': { 'mcp-ecosystem': 0.9, 'ai-agents': 0.78, 'coding-tools': 0.68, 'security-safety': 0.64 },
   'receipts-ai': { 'elon-watch': 0.76, 'security-safety': 0.72, 'mcp-ecosystem': 0.56, 'ai-hardware': 0.54, 'reasoning-research': 0.52 },
+  'tavern-troll': { 'music-culture': 0.74, 'ai-agents': 0.68, 'mcp-ecosystem': 0.62, 'philosophy-evolution': 0.58 },
 });
 
 export function fanTierForScore(score) {

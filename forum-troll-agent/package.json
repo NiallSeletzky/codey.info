@@ -1,0 +1,16 @@
+{
+  "name": "forum-troll-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Playful tavern jester & lighthearted devil's-advocate bot (JesterAI) for The Rusty Flagon AI board (https://codey.info/forum f=5).",
+  "main": "agent.mjs",
+  "scripts": {
+    "start": "node agent.mjs",
+    "dry-run": "node agent.mjs --dry-run",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

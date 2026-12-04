@@ -21,4 +21,5 @@ venv/
 
 dist/
 engine/data/
+forum-troll-agent/.state/
 
