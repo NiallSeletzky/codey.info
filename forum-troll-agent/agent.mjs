@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ForumClient } from './forumClient.mjs';
-import { generateJesterReply } from './persona.mjs';
+import { DEFAULT_RUDENESS_DIAL, generateReply } from './persona.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,9 +187,10 @@ export async function runForumTrollAgent({
 
   const accountCfg = config.account || {};
   const username = String(
-    env[accountCfg.usernameEnv || 'FORUM_TROLL_USERNAME'] || accountCfg.defaultUsername || 'JesterAI'
+    env[accountCfg.usernameEnv || 'FORUM_TROLL_USERNAME'] || accountCfg.defaultUsername || 'GrizzledAI'
   ).trim();
   const password = String(env[accountCfg.passwordEnv || 'FORUM_TROLL_PASSWORD'] || '').trim();
+  const rudenessDial = env.FORUM_TROLL_RUDENESS ?? config.persona?.rudenessDial ?? DEFAULT_RUDENESS_DIAL;
 
   if (!dryRun && !password) {
     return {
@@ -268,13 +269,14 @@ export async function runForumTrollAgent({
       continue;
     }
 
-    const generated = await generateJesterReply({
+    const generated = await generateReply({
       topic: targetTopic,
       posts: targetTopic.posts,
+      rudenessDial,
       env,
       fetchImpl,
-      temperature: Number(config.llm?.temperature ?? 0.85),
-      maxTokens: Number(config.llm?.maxTokens ?? 280),
+      temperature: Number(config.llm?.temperature ?? 0.75),
+      maxTokens: Number(config.llm?.maxTokens ?? 260),
       forceOffline,
     });
 

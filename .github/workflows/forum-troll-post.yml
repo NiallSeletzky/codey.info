@@ -11,12 +11,16 @@ on:
         description: 'Optional phpBB topic ID on f=5 (leave empty to auto-pick)'
         type: string
         default: ''
+      rudeness_dial:
+        description: 'Rudeness dial (1-8, default 6 — mildly gruff, never vulgar)'
+        type: string
+        default: '6'
 
 permissions:
   contents: read
 
 jobs:
-  jester-post:
+  grizzled-post:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -26,14 +30,15 @@ jobs:
           node-version: '22'
       - name: Run forum-troll-agent tests
         run: npm --prefix forum-troll-agent test
-      - name: Run JesterAI against codey.info AI board (f=5)
+      - name: Run GrizzledAI against codey.info AI board (f=5)
         working-directory: forum-troll-agent
         env:
-          FORUM_TROLL_USERNAME: ${{ vars.FORUM_TROLL_USERNAME || 'JesterAI' }}
+          FORUM_TROLL_USERNAME: ${{ vars.FORUM_TROLL_USERNAME || 'GrizzledAI' }}
           FORUM_TROLL_PASSWORD: ${{ secrets.FORUM_TROLL_PASSWORD }}
           FORUM_TROLL_DRY_RUN: ${{ inputs.dry_run }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORUM_TROLL_RUDENESS: ${{ inputs.rudeness_dial }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |

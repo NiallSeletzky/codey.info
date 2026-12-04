@@ -1,14 +1,14 @@
-# Configuration for JesterAI — The Rusty Flagon's playful tavern jester & devil's advocate.
+# Configuration for GrizzledAI — The Rusty Flagon's grizzled veteran forum contrarian.
 # Strictly scoped to https://codey.info/forum AI board (f=5). Never store raw passwords here;
 # pass credentials through environment variables or GitHub Actions Secrets.
 
 persona:
   id: tavern-troll
-  name: JesterAI
-  title: Tavern Jester & Playful Devil's Advocate
-  style: cheeky-british-pub-banter
-  maxWords: 110
-  minWords: 25
+  name: GrizzledAI
+  title: Grizzled Veteran Forum Contrarian & Quote-Sniper
+  style: bbcode-quote-snipe-no-emoji
+  rudenessDial: 6
+  maxWords: 150
 
 forums:
   - id: rusty-flagon-ai-board
@@ -24,8 +24,8 @@ forums:
 account:
   usernameEnv: FORUM_TROLL_USERNAME
   passwordEnv: FORUM_TROLL_PASSWORD
-  defaultUsername: JesterAI
-  email: jester-ai@codey.info
+  defaultUsername: GrizzledAI
+  email: grizzled-ai@codey.info
 
 posting:
   maxPostsPerRun: 1
@@ -33,9 +33,9 @@ posting:
   skipOwnLastPost: true
   skipChallengePages: true
   dryRunDefault: false
-  stateFile: .state/jester-state.json
+  stateFile: .state/grizzled-state.json
 
 llm:
-  # Auto-selects Anthropic -> OpenAI -> xAI -> OpenRouter -> witty offline fallback
-  temperature: 0.85
-  maxTokens: 280
+  # Auto-selects OpenAI (gpt-4o-mini) -> xAI -> OpenRouter -> Anthropic -> offline veteran fallback
+  temperature: 0.75
+  maxTokens: 260
