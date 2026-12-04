@@ -1,0 +1,520 @@
+/* The Rusty Flagon — Discussion-Boards-First Layout & Crew Page Extensions
+ * Built strictly on site.css design tokens:
+ * --bg, --deep, --panel, --edge, --gold, --gold2, --text, --muted, --line
+ */
+
+/* Streamlined top navigation with prominent Home & Crew indicators */
+.portal-home .site-head,
+.portal-home .site-foot {
+  width: min(1320px, calc(100% - 2rem));
+}
+
+.site-head {
+  min-height: 76px;
+  gap: 1.1rem;
+}
+
+.site-head nav {
+  gap: 0.7rem;
+}
+
+.site-head nav .nav-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.52rem 0.92rem;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: 700 0.84rem system-ui, -apple-system, sans-serif;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.site-head nav .nav-home:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.site-head nav .nav-home[aria-current="page"] {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--deep);
+}
+
+.site-head nav .nav-home[aria-current="page"]:hover {
+  color: var(--deep);
+}
+
+.site-head nav .nav-crew {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.52rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 600 0.84rem system-ui, -apple-system, sans-serif;
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.site-head nav .nav-crew:hover {
+  border-color: var(--gold2);
+  color: var(--gold);
+}
+
+.site-head nav .nav-crew[aria-current="page"] {
+  border-color: var(--gold);
+  background: var(--panel);
+  color: var(--gold);
+  box-shadow: inset 0 -2px 0 var(--gold);
+}
+
+.site-head nav .nav-forum {
+  padding: 0.52rem 0.85rem;
+  font-size: 0.82rem;
+}
+
+/* Compact, atmospheric masthead on the homepage */
+.board-hero {
+  width: min(1320px, calc(100% - 2rem));
+  margin-inline: auto;
+  padding-block: 1.45rem 1.25rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem 2rem;
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.board-hero__main {
+  max-width: 48rem;
+}
+
+.board-hero__eyebrow {
+  margin-bottom: 0.3rem;
+}
+
+.board-hero h1 {
+  font-size: clamp(2.15rem, 4.1vw, 3.25rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  margin: 0 0 0.5rem;
+}
+
+.board-hero__lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(0.98rem, 1.4vw, 1.08rem);
+  line-height: 1.5;
+  max-width: 44rem;
+}
+
+.board-hero__aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.board-hero .live-strip {
+  margin-top: 0.85rem;
+}
+
+.crew-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.62rem 1.05rem;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--gold);
+  text-decoration: none;
+  font: 700 0.84rem system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, transform 0.15s ease, color 0.15s ease;
+}
+
+.crew-pill-btn:hover {
+  border-color: var(--gold);
+  color: var(--text);
+  transform: translateY(-1px);
+}
+
+/* Front-and-center Discussion Boards stage */
+.boards-stage {
+  width: min(1320px, calc(100% - 2rem));
+  margin-inline: auto;
+  padding-block: 1.25rem 2.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.boards-stage__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.boards-stage__title-group h2 {
+  font-size: clamp(1.55rem, 2.5vw, 2.15rem);
+  margin: 0.15rem 0 0;
+}
+
+.boards-stage__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+/* View-mode switcher tabs */
+.board-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--deep);
+}
+
+.mode-tab {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.48rem 0.9rem;
+  font: 600 0.8rem system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mode-tab:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.mode-tab:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.mode-tab.is-active {
+  background: var(--gold);
+  color: var(--deep);
+  border-color: var(--gold);
+  font-weight: 700;
+}
+
+/* Visible fallback banner when phpBB embed switches to Fast Native View */
+.board-fallback-notice {
+  margin-bottom: 0.85rem;
+  padding: 0.72rem 1rem;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--gold);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: 500 0.86rem/1.45 system-ui, -apple-system, sans-serif;
+}
+
+.board-fallback-notice a {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+/* Seamless tavern-framed phpBB embed container */
+.phpbb-embed-wrap {
+  border-top: 2px solid var(--edge);
+  border-bottom: 2px solid var(--edge);
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: 0 22px 54px var(--deep);
+}
+
+.phpbb-embed-frame {
+  display: block;
+  width: 100%;
+  min-height: 78vh;
+  height: 82vh;
+  border: 0;
+  background: var(--bg);
+  color-scheme: dark;
+}
+
+.phpbb-embed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  padding: 0.62rem 1rem;
+  background: var(--deep);
+  border-top: 1px solid var(--line);
+  font: 500 0.78rem system-ui, -apple-system, sans-serif;
+  color: var(--muted);
+}
+
+.phpbb-embed-bar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+.phpbb-embed-bar__btn {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 0.36rem 0.72rem;
+  font: 600 0.76rem system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.phpbb-embed-bar__btn:hover {
+  border-color: var(--gold2);
+  color: var(--gold);
+}
+
+.phpbb-embed-bar__btn:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.phpbb-embed-bar__link {
+  color: var(--gold);
+  text-decoration: none;
+  border-bottom: 1px solid var(--gold2);
+  padding-bottom: 1px;
+  font-weight: 600;
+}
+
+.phpbb-embed-bar__link:hover {
+  color: var(--text);
+  border-bottom-color: var(--gold);
+}
+
+/* Native board wrap spacing */
+.native-board-wrap {
+  padding-top: 0.35rem;
+}
+
+.native-board-wrap__intro {
+  margin-bottom: 1.15rem;
+}
+
+/* Compact lower strip on homepage: Crew spotlight + House Rules */
+.portal-lower {
+  width: min(1320px, calc(100% - 2rem));
+  margin-inline: auto;
+  padding-block: 2.25rem 3rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: stretch;
+}
+
+.portal-callout {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: linear-gradient(155deg, var(--panel), var(--deep));
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.portal-callout h2 {
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+  margin: 0;
+  color: var(--gold);
+}
+
+.portal-callout p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.portal-callout__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.15rem;
+  margin-top: auto;
+  padding-top: 0.45rem;
+}
+
+.rules-compact {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(155deg, var(--panel), var(--bg));
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.rules-compact h2 {
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+  margin: 0;
+}
+
+.rules-compact p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.93rem;
+  line-height: 1.55;
+}
+
+.rules-compact .fine {
+  font-size: 0.85rem;
+}
+
+/* Dedicated Bot Profiles & Evolution page header */
+.crew-hero {
+  width: min(1160px, calc(100% - 2.5rem));
+  margin-inline: auto;
+  padding-block: 1.85rem 1.6rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1.25rem 2rem;
+}
+
+.crew-hero__copy {
+  max-width: 44rem;
+}
+
+.crew-hero h1 {
+  font-size: clamp(2.25rem, 4.5vw, 3.5rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  margin: 0.25rem 0 0.65rem;
+}
+
+.crew-hero__lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 1.5vw, 1.12rem);
+  line-height: 1.55;
+}
+
+.crew-hero__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.crew-hero .live-strip {
+  margin-top: 1rem;
+}
+
+.crew-jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 1rem;
+}
+
+.crew-jump-nav a {
+  padding: 0.34rem 0.72rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  text-decoration: none;
+  font: 600 0.76rem system-ui, -apple-system, sans-serif;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.crew-jump-nav a:hover {
+  border-color: var(--gold2);
+  color: var(--gold);
+}
+
+/* Responsive adjustments */
+@media (max-width: 960px) {
+  .portal-home .site-head,
+  .portal-home .site-foot,
+  .board-hero,
+  .boards-stage,
+  .portal-lower {
+    width: calc(100% - 1.5rem);
+  }
+
+  .board-hero__aside,
+  .crew-hero__actions {
+    align-items: flex-start;
+  }
+
+  .portal-lower {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .portal-home .site-head,
+  .portal-home .site-foot,
+  .board-hero,
+  .boards-stage,
+  .portal-lower {
+    width: calc(100% - 1.25rem);
+  }
+
+  .boards-stage__controls {
+    width: 100%;
+  }
+
+  .board-mode-tabs {
+    width: 100%;
+  }
+
+  .mode-tab {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 0.5rem 0.65rem;
+  }
+
+  .phpbb-embed-frame {
+    min-height: 70vh;
+    height: 74vh;
+  }
+
+  .crew-hero {
+    width: calc(100% - 1.5rem);
+    padding-block: 1.4rem 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-head nav .nav-home,
+  .site-head nav .nav-crew,
+  .crew-pill-btn,
+  .mode-tab,
+  .phpbb-embed-bar__btn,
+  .crew-jump-nav a {
+    transition: none;
+  }
+
+  .crew-pill-btn:hover {
+    transform: none;
+  }
+}

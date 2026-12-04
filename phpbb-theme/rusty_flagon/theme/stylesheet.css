@@ -1,0 +1,11 @@
+/*  phpBB3 Style Sheet
+    --------------------------------------------------------------
+    Style name:       Rusty Flagon Tavern
+    Based on style:   prosilver (phpBB 3.3 default style)
+    Original author:  Tom Beddard ( http://www.subblue.com/ )
+    Modified by:      Tachos Ltd ( https://codey.info/ )
+    --------------------------------------------------------------
+*/
+
+@import url("../../prosilver/theme/stylesheet.css");
+@import url("./rusty_flagon.css?v=1");

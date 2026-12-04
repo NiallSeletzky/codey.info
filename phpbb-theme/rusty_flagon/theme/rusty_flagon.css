@@ -1,0 +1,1388 @@
+/*  ==========================================================================
+    The Rusty Flagon Tavern — phpBB 3.3 Child Theme (prosilver override)
+    https://codey.info/  |  © 2026 Tachos Ltd
+    ========================================================================== */
+
+:root {
+	color-scheme: dark;
+	--bg: #1b110c;
+	--deep: #100a08;
+	--panel: #27180f;
+	--panel-2: #2f1e14;
+	--edge: #6b4327;
+	--gold: #efbf70;
+	--gold-bright: #ffd899;
+	--gold2: #b87536;
+	--text: #f2e3ce;
+	--muted: #c4ac8e;
+	--line: #49301f;
+	--row-bg1: #24160e;
+	--row-bg2: #1f130c;
+	--row-bg3: #2c1b11;
+	--row-hover: #342015;
+	--ink: #170b05;
+	--alert-bg: #2e1612;
+	--alert-edge: #914737;
+	--alert-text: #ffb7aa;
+	--ok-text: #98ddb0;
+	--font-serif: Georgia, "Times New Roman", serif;
+	--font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   1. Base Canvas, Seamless Iframe Fit & Typography
+   -------------------------------------------------------------------------- */
+
+html {
+	margin: 0;
+	padding: 0;
+	min-height: 100%;
+	background-color: var(--bg);
+	background-image:
+		radial-gradient(ellipse 68% 30% at 76% 4%, rgba(115, 68, 34, 0.28), transparent 72%),
+		linear-gradient(180deg, #25160e 0%, var(--bg) 34%, var(--deep) 100%);
+	color: var(--text);
+}
+
+body {
+	margin: 0;
+	padding: 0;
+	min-height: 0;
+	height: auto;
+	background: transparent;
+	color: var(--text);
+	font-family: var(--font-ui);
+	-webkit-font-smoothing: antialiased;
+}
+
+::selection {
+	background-color: rgba(239, 191, 112, 0.28);
+	color: var(--text);
+}
+
+/* Flush inside the 1320px homepage iframe and gracefully capped on ultrawide standalone views */
+.wrap {
+	background: linear-gradient(180deg, rgba(39, 24, 15, 0.94) 0%, rgba(27, 17, 12, 0.98) 100%);
+	border: 0;
+	border-top: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	border-radius: 0;
+	box-shadow: none;
+	max-width: 1320px;
+	margin: 0 auto;
+	padding: 12px 18px 20px;
+	box-sizing: border-box;
+}
+
+h1,
+h2,
+h3,
+h4,
+.forum-title,
+.topic-title {
+	font-family: var(--font-serif);
+	color: var(--gold);
+	font-weight: normal;
+}
+
+h1 {
+	color: var(--gold);
+}
+
+h2,
+.forum-title,
+.topic-title {
+	font-size: 1.5rem;
+	line-height: 1.24;
+	margin: 0.65rem 0 0.4rem;
+}
+
+h2 a,
+.forum-title a,
+.topic-title a {
+	color: var(--gold);
+	text-decoration: none;
+}
+
+h2 a:hover,
+.forum-title a:hover,
+.topic-title a:hover {
+	color: var(--gold-bright);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+h3 {
+	border-bottom: 1px solid var(--line);
+	color: var(--gold);
+	font-size: 1.0625rem;
+	letter-spacing: 0.02em;
+	text-transform: none;
+	padding-bottom: 4px;
+}
+
+h4 {
+	color: var(--gold);
+	font-size: 0.95rem;
+}
+
+hr,
+hr.dashed,
+hr.divider {
+	border-color: var(--line);
+	border-top-color: var(--line);
+}
+
+/* Links & accessible focus rings */
+a,
+a:link,
+a:visited {
+	color: var(--gold);
+}
+
+a:hover,
+a:focus,
+a:active {
+	color: var(--gold-bright);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+	outline: 2px solid var(--gold);
+	outline-offset: 2px;
+}
+
+.username {
+	color: var(--text);
+	font-weight: 700;
+}
+
+.username-coloured {
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* FontAwesome icon palette overrides for dark wood contrast */
+.icon,
+.button .icon {
+	color: var(--gold);
+}
+
+.icon.icon-blue,
+a:hover .icon.icon-blue {
+	color: var(--gold);
+}
+
+.icon.icon-gray {
+	color: var(--muted);
+}
+
+.icon.icon-lightgray {
+	color: #9e866c;
+}
+
+.icon.icon-black {
+	color: var(--text);
+}
+
+.icon.icon-red {
+	color: #f28c6e;
+}
+
+.icon.icon-green {
+	color: var(--ok-text);
+}
+
+.icon.icon-orange {
+	color: var(--gold);
+}
+
+a:hover .icon {
+	color: var(--gold-bright);
+}
+
+/* --------------------------------------------------------------------------
+   2. Headerbar, Lantern Banner, Search & Navbar
+   -------------------------------------------------------------------------- */
+
+.headerbar {
+	background-color: var(--panel);
+	background-image:
+		radial-gradient(ellipse 64% 96% at 80% 14%, rgba(239, 191, 112, 0.22), transparent 70%),
+		linear-gradient(180deg, #382215 0%, #24150d 62%, #1a0f0a 100%);
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	box-shadow:
+		inset 0 1px 0 rgba(239, 191, 112, 0.14),
+		0 8px 24px rgba(0, 0, 0, 0.42);
+	color: var(--text);
+	margin-bottom: 10px;
+	padding: 14px 16px;
+}
+
+#site-description {
+	color: var(--text);
+}
+
+#site-description h1 {
+	font-family: var(--font-serif);
+	color: var(--gold);
+	font-size: 1.75rem;
+	line-height: 1.15;
+	margin: 4px 0 3px;
+	text-shadow: 0 2px 14px rgba(184, 117, 54, 0.42);
+}
+
+#site-description p {
+	color: var(--muted);
+	font-family: var(--font-ui);
+	font-size: 0.875rem;
+	margin: 0;
+}
+
+/* Warm antique brass tint for the default prosilver logo if left enabled */
+.site_logo {
+	filter: sepia(0.55) hue-rotate(-8deg) saturate(1.25) brightness(1.06);
+}
+
+.search-header {
+	background-color: var(--deep);
+	border: 1px solid var(--edge);
+	border-radius: 5px;
+	box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+	margin-top: 18px;
+}
+
+.search-header .inputbox {
+	background-color: var(--deep);
+	border: 0;
+	color: var(--text);
+	padding: 4px 8px;
+}
+
+.search-header .inputbox::placeholder {
+	color: var(--muted);
+}
+
+.search-header .button-search,
+.search-header .button-search-end {
+	background: var(--panel-2);
+	border: 0;
+	border-left: 1px solid var(--line);
+	border-radius: 0;
+	box-shadow: none;
+	color: var(--gold);
+}
+
+.search-header .button-search-end {
+	border-radius: 0 4px 4px 0;
+}
+
+.search-header .button-search:hover,
+.search-header .button-search-end:hover {
+	background: #3d2517;
+	color: var(--gold-bright);
+}
+
+/* Navigation bars & breadcrumbs */
+.navbar {
+	background: linear-gradient(180deg, #2b1a10 0%, #20130c 100%);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	color: var(--muted);
+	padding: 6px 12px;
+	margin-bottom: 8px;
+}
+
+ul.navlinks {
+	border-top-color: var(--line);
+}
+
+.nav-main,
+.nav-breadcrumbs,
+.nav-footer {
+	font-family: var(--font-ui);
+	font-size: 0.8125rem;
+}
+
+ul.linklist > li,
+ul.linklist > li > a,
+.nav-main a,
+.nav-footer a {
+	color: var(--muted);
+}
+
+ul.linklist > li > a:hover,
+.nav-main a:hover,
+.nav-footer a:hover {
+	color: var(--gold);
+}
+
+.breadcrumbs .crumb:before {
+	color: var(--edge);
+}
+
+.breadcrumbs .crumb a {
+	color: var(--gold);
+	font-weight: 600;
+}
+
+.breadcrumbs .crumb a:hover {
+	color: var(--gold-bright);
+}
+
+.badge {
+	background-color: var(--gold2);
+	border-radius: 999px;
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.badge.strong,
+a:hover .badge {
+	background-color: var(--gold);
+	color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   3. Forum & Topic Category Blocks, Lists & Row States
+   -------------------------------------------------------------------------- */
+
+.forabg,
+.forumbg {
+	background-color: #2c1a10;
+	background-image: linear-gradient(180deg, #3c2416 0%, #2a180f 42px, #21130c 100%);
+	border: 1px solid var(--edge);
+	border-radius: 7px;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+	margin-bottom: 12px;
+	padding: 5px;
+}
+
+ul.topiclist li {
+	color: var(--muted);
+}
+
+ul.topiclist li.header dt,
+ul.topiclist li.header dd {
+	color: var(--gold);
+	font-family: var(--font-ui);
+	font-size: 0.75rem;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+ul.topiclist li.header dt a,
+ul.topiclist li.header dd a {
+	color: var(--gold);
+	font-family: var(--font-serif);
+	font-size: 0.9375rem;
+	font-weight: normal;
+	letter-spacing: 0.02em;
+	text-transform: none;
+	text-decoration: none;
+}
+
+ul.topiclist li.header dt a:hover,
+ul.topiclist li.header dd a:hover {
+	color: var(--gold-bright);
+	text-decoration: underline;
+}
+
+ul.forums {
+	background-color: var(--row-bg1);
+	background-image: none;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+ul.topics {
+	background-color: var(--row-bg1);
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+ul.topiclist dd {
+	border-left-color: var(--line);
+}
+
+ul.topiclist li.row {
+	border-top: 1px solid rgba(107, 67, 39, 0.32);
+	border-bottom: 1px solid var(--deep);
+	transition: background-color 0.14s ease;
+}
+
+ul.topiclist li.row:first-child {
+	border-top: 0;
+}
+
+ul.topiclist li.row:last-child {
+	border-bottom: 0;
+}
+
+.bg1 {
+	background-color: var(--row-bg1);
+}
+
+.bg2 {
+	background-color: var(--row-bg2);
+}
+
+.bg3 {
+	background-color: var(--row-bg3);
+}
+
+li.row:hover,
+ul.topiclist li.row:hover {
+	background-color: var(--row-hover);
+}
+
+li.row:hover dd {
+	border-left-color: var(--edge);
+}
+
+li.row strong {
+	color: var(--text);
+}
+
+a.forumtitle,
+a.topictitle {
+	color: var(--gold);
+	font-family: var(--font-serif);
+	font-size: 0.975rem;
+	font-weight: 700;
+	text-decoration: none;
+}
+
+a.forumtitle:hover,
+a.topictitle:hover {
+	color: var(--gold-bright);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+a.forumtitle:active,
+a.topictitle:active {
+	color: var(--gold);
+}
+
+a.lastsubject {
+	color: var(--text);
+	font-weight: 600;
+}
+
+a.lastsubject:hover {
+	color: var(--gold);
+}
+
+a.subforum {
+	color: var(--muted);
+}
+
+a.subforum.unread {
+	color: var(--gold);
+	font-weight: 700;
+}
+
+.topic-poster,
+.forum-description,
+.list-inner {
+	color: var(--muted);
+}
+
+li.row.sticky {
+	background-color: #2b1a10;
+	box-shadow: inset 3px 0 0 var(--gold2);
+}
+
+li.row.announce,
+li.row.global-announce {
+	background-color: #301d11;
+	box-shadow: inset 3px 0 0 var(--gold);
+}
+
+li.reported,
+.reported {
+	background-color: var(--alert-bg) !important;
+	border-color: var(--alert-edge);
+}
+
+.unapproved,
+li.row.unapproved {
+	background-color: #2a1d12;
+}
+
+/* --------------------------------------------------------------------------
+   4. Posts, Profiles, Content, Blockquotes & Codeboxes
+   -------------------------------------------------------------------------- */
+
+.post {
+	background-color: var(--row-bg1);
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	margin-bottom: 10px;
+	padding: 10px 14px;
+}
+
+.post.bg1 {
+	background-color: var(--row-bg1);
+}
+
+.post.bg2 {
+	background-color: var(--row-bg2);
+}
+
+.post.bg3 {
+	background-color: var(--row-bg3);
+}
+
+/* Replace prosilver light-background online ribbon with a clean dark-mode indicator */
+.online {
+	background-image: none !important;
+	border-right: 3px solid #6eb884;
+}
+
+.postbody {
+	color: var(--text);
+}
+
+.postbody h3,
+.postbody h3 a {
+	color: var(--gold);
+	font-family: var(--font-serif);
+	font-size: 1.125rem;
+	font-weight: normal;
+	border-bottom: 0;
+}
+
+.postbody h3 a:hover {
+	color: var(--gold-bright);
+}
+
+.postbody .author {
+	color: var(--muted);
+	font-family: var(--font-ui);
+	font-size: 0.78rem;
+}
+
+.postbody .content {
+	color: var(--text);
+	font-size: 0.9375rem;
+	line-height: 1.65;
+	overflow-wrap: anywhere;
+}
+
+.postbody .content ul,
+.postbody .content ol {
+	color: var(--text);
+}
+
+.postprofile {
+	border-left-color: var(--line);
+	color: var(--muted);
+	font-family: var(--font-ui);
+	font-size: 0.78rem;
+}
+
+.postprofile strong {
+	color: var(--text);
+}
+
+.postprofile a {
+	color: var(--gold);
+}
+
+.postprofile dt .avatar img {
+	background-color: var(--deep);
+	border: 1px solid var(--edge);
+	border-radius: 5px;
+}
+
+.profile-rank {
+	color: var(--gold2);
+	font-style: italic;
+}
+
+.signature {
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 0.78rem;
+}
+
+.notice {
+	border-top: 1px dashed var(--line);
+	color: var(--muted);
+	font-size: 0.78rem;
+}
+
+/* Warm lantern-edged quote boxes for BBCode [quote] replies & GrizzledAI snipes */
+blockquote {
+	background-color: #160d08;
+	background-image: none;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--gold);
+	border-radius: 0 6px 6px 0;
+	box-shadow: inset 0 1px 0 rgba(239, 191, 112, 0.06);
+	color: #e8d7bd;
+	font-size: 0.9rem;
+	margin: 0.75rem 0 0.75rem 12px;
+	padding: 10px 14px;
+}
+
+blockquote blockquote {
+	background-color: #1f130c;
+	border-left-color: var(--gold2);
+}
+
+blockquote blockquote blockquote {
+	background-color: #140c07;
+	border-left-color: var(--edge);
+}
+
+blockquote cite {
+	border-bottom: 1px solid rgba(73, 48, 31, 0.75);
+	color: var(--gold);
+	display: block;
+	font-family: var(--font-ui);
+	font-size: 0.78rem;
+	font-style: normal;
+	font-weight: 700;
+	margin-bottom: 6px;
+	padding-bottom: 4px;
+}
+
+blockquote cite a {
+	color: var(--gold);
+}
+
+blockquote cite a:hover {
+	color: var(--gold-bright);
+}
+
+blockquote .reflink {
+	color: var(--muted);
+}
+
+/* Code blocks */
+.codebox {
+	background-color: #120a07;
+	border: 1px solid var(--edge);
+	border-radius: 6px;
+	margin: 0.75rem 0;
+	padding: 8px 10px;
+}
+
+.codebox p {
+	border-bottom: 1px solid var(--line);
+	color: var(--gold);
+	font-family: var(--font-ui);
+	font-size: 0.75rem;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	margin-bottom: 6px;
+	padding-bottom: 4px;
+	text-transform: uppercase;
+}
+
+.codebox p a {
+	color: var(--muted);
+	font-weight: 600;
+	text-transform: none;
+}
+
+.codebox p a:hover {
+	color: var(--gold);
+}
+
+.codebox code {
+	color: #ecd8b8;
+	font-family: var(--font-mono);
+	font-size: 0.85rem;
+	line-height: 1.5;
+}
+
+/* Attachments & post links */
+.attachbox {
+	background-color: #180f0a;
+	border: 1px dashed var(--edge);
+	border-radius: 6px;
+}
+
+.attachbox dt {
+	color: var(--gold);
+	font-family: var(--font-ui);
+}
+
+.attachbox dd {
+	border-top-color: var(--line);
+}
+
+.file dt {
+	color: var(--text);
+}
+
+.inline-attachment {
+	background-color: #180f0a;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 4px 6px;
+}
+
+.postlink {
+	border-bottom: 1px solid var(--gold2);
+	color: var(--gold);
+}
+
+.postlink:visited {
+	border-bottom-color: var(--edge);
+	color: #dfc088;
+}
+
+.postlink:hover {
+	background-color: rgba(239, 191, 112, 0.12);
+	border-bottom-color: var(--gold);
+	color: var(--gold-bright);
+}
+
+.posthilit {
+	background-color: rgba(239, 191, 112, 0.28);
+	border-radius: 2px;
+	color: #fff6e5;
+	padding: 0 3px;
+}
+
+/* Polls */
+.polls dl {
+	border-top-color: var(--line);
+	color: var(--text);
+}
+
+.polls dl.voted {
+	color: var(--gold);
+}
+
+.polls dd.resultbar div {
+	background: linear-gradient(90deg, var(--gold2), var(--gold));
+	border-radius: 3px;
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.pollbar1,
+.pollbar2,
+.pollbar3,
+.pollbar4,
+.pollbar5 {
+	background: linear-gradient(90deg, var(--gold2), var(--gold));
+	border-bottom-color: #7c4d21;
+	border-right-color: #7c4d21;
+	color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   5. Buttons, Pagination & Dropdown Menus
+   -------------------------------------------------------------------------- */
+
+.button {
+	background-color: var(--panel-2);
+	background-image: linear-gradient(180deg, #3c2618 0%, #27170e 100%);
+	border: 1px solid var(--edge);
+	border-radius: 5px;
+	box-shadow:
+		0 1px 0 rgba(0, 0, 0, 0.45),
+		inset 0 1px 0 rgba(239, 191, 112, 0.1);
+	color: var(--gold);
+	font-family: var(--font-ui);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	text-shadow: none;
+}
+
+.button:hover,
+.button:focus {
+	background-color: #442a1a;
+	background-image: linear-gradient(180deg, #4f311e 0%, #321e13 100%);
+	border-color: var(--gold);
+	color: var(--gold-bright);
+	text-shadow: none;
+}
+
+.button-secondary {
+	color: var(--muted);
+}
+
+.button-secondary:hover,
+.button-secondary:focus {
+	color: var(--gold);
+}
+
+a.button1,
+input.button1 {
+	background-color: var(--gold);
+	background-image: linear-gradient(180deg, #f5cb82 0%, #d49445 100%);
+	border: 1px solid var(--gold);
+	border-radius: 5px;
+	color: var(--ink);
+	cursor: pointer;
+	font-family: var(--font-ui);
+	font-size: 0.8125rem;
+	font-weight: 700;
+	padding: 5px 12px;
+	text-shadow: none;
+}
+
+a.button1:hover,
+input.button1:hover,
+a.button1:focus,
+input.button1:focus {
+	background-color: var(--gold-bright);
+	background-image: linear-gradient(180deg, #ffdd9e 0%, #e4a654 100%);
+	border-color: var(--gold-bright);
+	color: var(--ink);
+}
+
+a.button2,
+input.button2,
+input.button3,
+button.button2 {
+	background-color: #2b1a10;
+	background-image: linear-gradient(180deg, #392316 0%, #24150d 100%);
+	border: 1px solid var(--edge);
+	border-radius: 5px;
+	color: var(--text);
+	cursor: pointer;
+	font-family: var(--font-ui);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	padding: 5px 11px;
+	text-shadow: none;
+}
+
+a.button2:hover,
+input.button2:hover,
+input.button3:hover,
+button.button2:hover,
+a.button2:focus,
+input.button2:focus,
+input.button3:focus,
+button.button2:focus {
+	background-image: linear-gradient(180deg, #482d1c 0%, #301d12 100%);
+	border-color: var(--gold);
+	color: var(--gold);
+}
+
+/* Pagination */
+.pagination {
+	color: var(--muted);
+	font-family: var(--font-ui);
+	font-size: 0.8125rem;
+}
+
+.pagination li a {
+	background-color: var(--row-bg1);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	color: var(--text);
+}
+
+.pagination li a:hover,
+.pagination li a:focus,
+.pagination .dropdown-visible a.dropdown-trigger,
+.nojs .pagination .dropdown-container:hover a.dropdown-trigger {
+	background-color: #3a2417;
+	border-color: var(--gold);
+	color: var(--gold);
+}
+
+.pagination li.active span {
+	background-color: var(--gold);
+	border: 1px solid var(--gold);
+	border-radius: 4px;
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.pagination li.ellipsis span {
+	background-color: transparent;
+	border: 0;
+	color: var(--muted);
+}
+
+/* Dropdowns & Notification Popovers */
+.dropdown .dropdown-contents {
+	background-color: #1f130c;
+	border: 1px solid var(--edge);
+	border-radius: 6px;
+	box-shadow: 0 14px 34px rgba(0, 0, 0, 0.68);
+	color: var(--text);
+	font-size: 0.8125rem;
+}
+
+.dropdown .pointer {
+	border-color: var(--edge) transparent;
+}
+
+.dropdown .pointer-inner {
+	border-color: #1f130c transparent;
+}
+
+.dropdown li,
+.dropdown li.separator {
+	border-color: var(--line);
+}
+
+.dropdown li a {
+	color: var(--text);
+}
+
+.dropdown li a:hover {
+	background-color: var(--row-hover);
+	color: var(--gold);
+}
+
+.dropdown-extended .header {
+	background: linear-gradient(180deg, #352014 0%, #26170e 100%);
+	border-bottom: 1px solid var(--line);
+	color: var(--gold);
+	text-shadow: none;
+}
+
+.dropdown-extended .footer {
+	background-color: #180f0a;
+	border-top: 1px solid var(--line);
+}
+
+.dropdown-extended ul li {
+	border-top-color: var(--line);
+}
+
+.dropdown-extended ul li:hover {
+	background-color: var(--row-hover);
+	color: var(--text);
+}
+
+.notification_list .notification-block {
+	color: var(--text);
+}
+
+.notification_list .notification-time {
+	color: var(--muted);
+}
+
+.notification_list li.bg2 {
+	background-color: var(--row-bg3);
+}
+
+/* --------------------------------------------------------------------------
+   6. Forms, Inputs, Textareas, Selects & Posting Editor
+   -------------------------------------------------------------------------- */
+
+.inputbox,
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="search"],
+input[type="number"],
+input[type="url"],
+textarea,
+#message,
+select {
+	background-color: #120a07;
+	border: 1px solid var(--edge);
+	border-radius: 5px;
+	color: var(--text);
+	font-family: var(--font-ui);
+	font-size: 0.875rem;
+	padding: 5px 8px;
+}
+
+.inputbox:hover,
+input[type="text"]:hover,
+input[type="password"]:hover,
+input[type="email"]:hover,
+input[type="search"]:hover,
+input[type="number"]:hover,
+input[type="url"]:hover,
+textarea:hover,
+#message:hover,
+select:hover {
+	border-color: var(--gold2);
+}
+
+.inputbox:focus,
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="email"]:focus,
+input[type="search"]:focus,
+input[type="number"]:focus,
+input[type="url"]:focus,
+textarea:focus,
+#message:focus,
+select:focus {
+	border-color: var(--gold);
+	box-shadow: 0 0 0 2px rgba(239, 191, 112, 0.22);
+	color: var(--text);
+}
+
+.inputbox:focus:not(:focus-visible),
+input[type="text"]:focus:not(:focus-visible),
+input[type="password"]:focus:not(:focus-visible),
+input[type="email"]:focus:not(:focus-visible),
+input[type="search"]:focus:not(:focus-visible),
+input[type="number"]:focus:not(:focus-visible),
+input[type="url"]:focus:not(:focus-visible),
+textarea:focus:not(:focus-visible),
+#message:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
+	outline: none;
+}
+
+.inputbox::placeholder,
+textarea::placeholder {
+	color: #9e866c;
+}
+
+select option {
+	background-color: #1b110c;
+	color: var(--text);
+}
+
+#message-box textarea,
+#message {
+	background-color: #120a07;
+	color: var(--text);
+	font-size: 0.9375rem;
+	line-height: 1.55;
+	padding: 10px;
+}
+
+#format-buttons .button {
+	margin-bottom: 4px;
+}
+
+#smiley-box {
+	color: var(--muted);
+}
+
+fieldset,
+fieldset dl,
+fieldset dt,
+fieldset dd,
+label {
+	color: var(--text);
+}
+
+label:hover {
+	color: var(--gold);
+}
+
+dl.details dt {
+	color: var(--muted);
+}
+
+dl.details dd {
+	color: var(--text);
+}
+
+.error,
+p.error,
+dd.error {
+	color: var(--alert-text);
+	font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   7. Panels, Rules, Stat Blocks, Tables, UCP/MCP Tabs, Modals & Footer
+   -------------------------------------------------------------------------- */
+
+.panel,
+.panel-container .panel {
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	color: var(--text);
+	margin-bottom: 10px;
+	padding: 10px 14px;
+}
+
+.panel.bg2,
+.panel-container .panel.bg2 {
+	background-color: var(--row-bg2);
+}
+
+.panel.bg3,
+.panel-container .panel.bg3 {
+	background-color: var(--row-bg3);
+}
+
+div.rules {
+	background-color: var(--alert-bg);
+	border: 1px solid var(--alert-edge);
+	border-left: 4px solid var(--gold);
+	border-radius: 6px;
+	color: #f6e1d3;
+	font-size: 0.85rem;
+	padding: 10px 14px;
+}
+
+div.rules a {
+	color: var(--gold);
+	font-weight: 600;
+}
+
+div.rules a:hover {
+	color: var(--gold-bright);
+}
+
+div.rules strong {
+	color: var(--gold-bright);
+}
+
+.stat-block {
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	color: var(--muted);
+	font-size: 0.8125rem;
+	margin-top: 10px;
+	padding: 10px 14px;
+}
+
+.stat-block h3,
+.stat-block h3 a {
+	border-bottom-color: var(--line);
+	color: var(--gold);
+	font-family: var(--font-serif);
+	font-size: 0.95rem;
+}
+
+.stat-block strong {
+	color: var(--text);
+}
+
+/* Data tables (memberlist, search results, UCP/MCP) */
+table.table1 {
+	font-size: 0.8125rem;
+}
+
+table.table1 thead th {
+	color: var(--gold);
+	font-family: var(--font-ui);
+	font-weight: 700;
+}
+
+table.table1 tbody tr {
+	border-color: var(--line);
+}
+
+table.table1 tbody tr:hover,
+table.table1 tbody tr.hover {
+	background-color: var(--row-hover);
+	color: var(--text);
+}
+
+table.table1 td,
+table.table1 tbody td {
+	border-top-color: var(--line);
+	color: var(--text);
+}
+
+table.table1 tbody th {
+	background-color: var(--panel-2);
+	border-bottom-color: var(--line);
+	color: var(--gold);
+}
+
+/* UCP / MCP / Posting tabs & side navigation */
+.tabs .tab > a {
+	background-color: #21140d;
+	border: 1px solid var(--line);
+	border-bottom: 0;
+	color: var(--muted);
+}
+
+.tabs .tab > a:hover {
+	background-color: var(--row-hover);
+	color: var(--gold);
+}
+
+.tabs .activetab > a,
+.tabs .activetab > a:hover {
+	background-color: var(--row-bg3);
+	background-image: none;
+	border-color: var(--edge);
+	box-shadow: none;
+	color: var(--gold);
+}
+
+.navigation a {
+	background: #21140d;
+	border-radius: 4px;
+	color: var(--muted);
+}
+
+.navigation a:hover {
+	background: var(--row-hover);
+	color: var(--gold);
+}
+
+.navigation .active-subsection a,
+.navigation .active-subsection a:hover {
+	background: #382215;
+	color: var(--gold);
+	font-weight: 700;
+}
+
+#cp-main .panel,
+#cp-main .pm {
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+}
+
+#cp-main .pm-message {
+	background-color: var(--row-bg1);
+	border-color: var(--line);
+}
+
+.cp-mini {
+	background-color: var(--row-bg2);
+	border: 1px solid var(--line);
+}
+
+dl.pmlist dt a {
+	color: var(--gold);
+}
+
+.pm_marked_colour {
+	border-color: var(--gold);
+}
+
+.pm_replied_colour {
+	border-color: var(--gold2);
+}
+
+.pm_friend_colour {
+	border-color: #5c9e72;
+}
+
+.pm_foe_colour {
+	border-color: #a65344;
+}
+
+/* phpBB modal alert overlay */
+#darken {
+	background-color: rgba(10, 6, 4, 0.78);
+}
+
+.phpbb_alert {
+	background-color: var(--panel);
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+	color: var(--text);
+}
+
+.phpbb_alert .alert_close .icon {
+	color: var(--gold);
+}
+
+/* Footer & copyright */
+.page-footer .navbar {
+	background: linear-gradient(180deg, #26170f 0%, #1c110b 100%);
+	margin-top: 12px;
+}
+
+.copyright {
+	color: var(--muted);
+	font-family: var(--font-ui);
+	font-size: 0.75rem;
+	padding: 10px 6px 4px;
+}
+
+.copyright a {
+	color: var(--gold);
+}
+
+.footer-row {
+	color: var(--muted);
+}
+
+/* --------------------------------------------------------------------------
+   8. Mobile Responsive Tweaks & Reduced Motion
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 700px) {
+	body {
+		padding: 0;
+	}
+
+	.wrap {
+		border-left: 0;
+		border-right: 0;
+		border-radius: 0;
+		margin: 0 auto;
+		padding: 8px 10px 14px;
+	}
+
+	.headerbar {
+		border-radius: 6px;
+		padding: 10px 12px;
+	}
+
+	#site-description h1 {
+		font-size: 1.375rem;
+	}
+
+	.search-header {
+		margin-top: 8px;
+		width: 100%;
+	}
+
+	.navbar {
+		padding: 6px 8px;
+	}
+
+	.forabg,
+	.forumbg {
+		border-radius: 6px;
+		padding: 4px;
+	}
+
+	.post {
+		padding: 8px 10px;
+	}
+
+	.postprofile {
+		border-left: 0;
+		border-bottom: 1px solid var(--line);
+		margin-bottom: 8px;
+		padding-bottom: 8px;
+		width: 100%;
+	}
+
+	.postbody {
+		width: 100%;
+	}
+
+	blockquote {
+		margin: 0.65rem 0 0.65rem 4px;
+		padding: 8px 10px;
+	}
+
+	.action-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	ul.topiclist li.row {
+		transition: none;
+	}
+}
