@@ -187,15 +187,25 @@ export async function runForumTrollAgent({
 
   const accountCfg = config.account || {};
   const username = String(
-    env[accountCfg.usernameEnv || 'FORUM_TROLL_USERNAME'] || accountCfg.defaultUsername || 'GrizzledAI'
+    env[accountCfg.usernameEnv || 'FORUM_TROLL_USERNAME'] ||
+      env.FORUM_USERNAME ||
+      accountCfg.defaultUsername ||
+      'GrizzledAI'
   ).trim();
-  const password = String(env[accountCfg.passwordEnv || 'FORUM_TROLL_PASSWORD'] || '').trim();
+  const password = String(
+    env[accountCfg.passwordEnv || 'FORUM_TROLL_PASSWORD'] || env.FORUM_PASSWORD || ''
+  ).trim();
   const rudenessDial = env.FORUM_TROLL_RUDENESS ?? config.persona?.rudenessDial ?? DEFAULT_RUDENESS_DIAL;
+  const auditLogPath = posting.auditLogFile
+    ? path.isAbsolute(String(posting.auditLogFile))
+      ? String(posting.auditLogFile)
+      : path.join(__dirname, String(posting.auditLogFile))
+    : path.join(path.dirname(statePath), 'posts_log.jsonl');
 
   if (!dryRun && !password) {
     return {
       status: 'skipped',
-      reason: `Missing ${accountCfg.passwordEnv || 'FORUM_TROLL_PASSWORD'} environment variable (use --dry-run to preview without posting)`,
+      reason: `Missing ${accountCfg.passwordEnv || 'FORUM_TROLL_PASSWORD'} (or FORUM_PASSWORD) environment variable (use --dry-run to preview without posting)`,
       actions: [],
     };
   }
@@ -237,6 +247,30 @@ export async function runForumTrollAgent({
         continue;
       }
       targetTopic = { id: Number(topicId), title: read.title, posts: read.posts };
+    } else if (Array.isArray(forum.threads) && forum.threads.length > 0) {
+      // Pick randomly from configured thread allowlist, skipping threads where GrizzledAI posted last
+      const shuffled = [...forum.threads]
+        .map((id) => ({ id: Number(id), sort: Math.random() }))
+        .filter((x) => Number.isSafeInteger(x.id) && x.id > 0)
+        .sort((a, b) => a.sort - b.sort);
+      for (const item of shuffled) {
+        const read = await client.readTopic(item.id, boardId);
+        if (read.blockedByChallenge) {
+          actions.push({ forumId: forum.id, status: 'blocked_by_challenge' });
+          targetTopic = null;
+          break;
+        }
+        const lastPost = read.posts[read.posts.length - 1];
+        if (
+          posting.skipOwnLastPost !== false &&
+          lastPost &&
+          String(lastPost.author || '').toLowerCase() === username.toLowerCase()
+        ) {
+          continue;
+        }
+        targetTopic = { id: item.id, title: read.title || `Topic #${item.id}`, posts: read.posts };
+        break;
+      }
     } else {
       const listRes = await client.listTopics(boardId);
       if (listRes.blockedByChallenge) {
@@ -288,6 +322,7 @@ export async function runForumTrollAgent({
         topicTitle: targetTopic.title,
         username,
         provider: generated.provider,
+        rudenessDial: generated.rudenessDial,
         status: 'dry_run',
         reply: generated.reply,
       });
@@ -306,6 +341,21 @@ export async function runForumTrollAgent({
       state.lastPostedAt = Date.now();
       state.recentTopicIds = [...(state.recentTopicIds || []), targetTopic.id];
       saveRunState(statePath, state);
+      fs.mkdirSync(path.dirname(auditLogPath), { recursive: true });
+      fs.appendFileSync(
+        auditLogPath,
+        `${JSON.stringify({
+          forumId: forum.id,
+          boardId,
+          threadId: targetTopic.id,
+          postId: replyRes.postId ?? null,
+          username,
+          provider: generated.provider,
+          rudenessDial: generated.rudenessDial,
+          reply: generated.reply,
+          date: new Date().toISOString(),
+        })}\n`
+      );
     }
 
     actions.push({

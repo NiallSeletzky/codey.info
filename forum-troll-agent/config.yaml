@@ -34,6 +34,7 @@ posting:
   skipChallengePages: true
   dryRunDefault: false
   stateFile: .state/grizzled-state.json
+  auditLogFile: .state/posts_log.jsonl
 
 llm:
   # Auto-selects OpenAI (gpt-4o-mini) -> xAI -> OpenRouter -> Anthropic -> offline veteran fallback

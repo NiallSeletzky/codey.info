@@ -170,6 +170,11 @@ test('runForumTrollAgent logs in, avoids self-replies, posts BBCode reply to f=5
   assert.equal(res1.actions[0].status, 'posted');
   assert.equal(res1.actions[0].postId, 102);
   assert.match(topics.get(42).posts[1].body, /\[quote="Neo"\]/);
+  const auditPath = path.join(dir, 'posts_log.jsonl');
+  assert.ok(fs.existsSync(auditPath), 'Expected audit log posts_log.jsonl to be written');
+  const logged = JSON.parse(fs.readFileSync(auditPath, 'utf8').trim());
+  assert.equal(logged.threadId, 42);
+  assert.equal(logged.postId, 102);
 
   // 2. Immediate second run respects cooldown
   const res2 = await runForumTrollAgent({
