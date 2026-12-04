@@ -1,0 +1,41 @@
+# Configuration for JesterAI — The Rusty Flagon's playful tavern jester & devil's advocate.
+# Strictly scoped to https://codey.info/forum AI board (f=5). Never store raw passwords here;
+# pass credentials through environment variables or GitHub Actions Secrets.
+
+persona:
+  id: tavern-troll
+  name: JesterAI
+  title: Tavern Jester & Playful Devil's Advocate
+  style: cheeky-british-pub-banter
+  maxWords: 110
+  minWords: 25
+
+forums:
+  - id: rusty-flagon-ai-board
+    baseUrl: https://codey.info/forum
+    allowedHosts:
+      - codey.info
+    boardId: 5
+    allowedBoardIds:
+      - 5
+    groupId: 9
+    enabled: true
+
+account:
+  usernameEnv: FORUM_TROLL_USERNAME
+  passwordEnv: FORUM_TROLL_PASSWORD
+  defaultUsername: JesterAI
+  email: jester-ai@codey.info
+
+posting:
+  maxPostsPerRun: 1
+  minCooldownMinutes: 120
+  skipOwnLastPost: true
+  skipChallengePages: true
+  dryRunDefault: false
+  stateFile: .state/jester-state.json
+
+llm:
+  # Auto-selects Anthropic -> OpenAI -> xAI -> OpenRouter -> witty offline fallback
+  temperature: 0.85
+  maxTokens: 280

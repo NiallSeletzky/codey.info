@@ -1,0 +1,40 @@
+name: JesterAI Tavern Post
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview JesterAI reply without posting to phpBB f=5'
+        type: boolean
+        default: true
+      topic_id:
+        description: 'Optional phpBB topic ID on f=5 (leave empty to auto-pick)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Run JesterAI (forum-troll-agent)
+        env:
+          FORUM_TROLL_USERNAME: ${{ vars.FORUM_TROLL_USERNAME || 'JesterAI' }}
+          FORUM_TROLL_PASSWORD: ${{ secrets.FORUM_TROLL_PASSWORD }}
+          FORUM_TROLL_DRY_RUN: ${{ inputs.dry_run }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "${{ inputs.topic_id }}" ]; then ARGS="$ARGS --topic ${{ inputs.topic_id }}"; fi
+          node agent.mjs $ARGS
