@@ -32,6 +32,8 @@ jobs:
         env:
           FORUM_TROLL_USERNAME: ${{ vars.FORUM_TROLL_USERNAME || 'GrizzledAI' }}
           FORUM_TROLL_PASSWORD: ${{ secrets.FORUM_TROLL_PASSWORD }}
+          FORUM_USERNAME: ${{ secrets.FORUM_USERNAME }}
+          FORUM_PASSWORD: ${{ secrets.FORUM_PASSWORD }}
           FORUM_TROLL_DRY_RUN: ${{ inputs.dry_run }}
           FORUM_TROLL_RUDENESS: ${{ inputs.rudeness_dial }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
