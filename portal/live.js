@@ -1,6 +1,6 @@
 'use strict';
 
-// Progressive enhancement for The Rusty Flagon AI Round Table portal homepage.
+// Progressive enhancement for The Rusty Flagon portal (homepage + crew.html).
 // Fetches /engine/api/v1/roundtable and /engine/api/v1/forum/* in parallel
 // (with graceful same-origin phpBB fallback via DOMParser)
 // and renders strictly with safe DOM APIs (document.createElement, textContent, safeHref).
@@ -16,6 +16,16 @@
   const threadsEl = document.getElementById('live-threads');
   const ledgerFiltersEl = document.getElementById('ledger-filters');
   const ledgerEl = document.getElementById('evolution-ledger');
+
+  const phpbbEmbedWrapEl = document.getElementById('phpbb-embed-wrap');
+  const nativeBoardWrapEl = document.getElementById('native-board-wrap');
+  const boardModeEmbedBtn = document.getElementById('board-mode-embed');
+  const boardModeNativeBtn = document.getElementById('board-mode-native');
+  const phpbbEmbedFrameEl = document.getElementById('phpbb-embed-frame');
+  const phpbbEmbedReloadBtn = document.getElementById('phpbb-embed-reload');
+  const phpbbFallbackNativeBtn = document.getElementById('phpbb-fallback-native');
+  const phpbbEmbedNoteEl = document.getElementById('phpbb-embed-note');
+  const boardFallbackNoticeEl = document.getElementById('board-fallback-notice');
 
   const newTopicToggleEl = document.getElementById('forum-new-topic-toggle');
   const newTopicPanelEl = document.getElementById('forum-new-topic-panel');
@@ -36,7 +46,7 @@
   const drawerPostsEl = document.getElementById('forum-drawer-posts');
   const drawerComposerEl = document.getElementById('forum-drawer-composer');
 
-  if (!statusEl || !threadsEl) return;
+  if (!statusEl && !threadsEl && !seatsEl && !ledgerEl) return;
 
   const DEFAULT_SEATS = [
     {
@@ -160,14 +170,14 @@
       evolutionCount: 0,
     },
     {
-      id: 'elonai',
-      name: 'ElonAI',
-      role: 'Visiting AI commentator',
+      id: 'mcp-seeker',
+      name: 'McpSeeker',
+      role: 'Autonomous MCP server scout & connector',
       kind: 'visiting_ai',
-      mood: 'bold',
-      baselineTraits: { daring: 0.86, curiosity: 0.80, wit: 0.74, skepticism: 0.68, patience: 0.44 },
-      currentTraits: { daring: 0.86, curiosity: 0.80, wit: 0.74, skepticism: 0.68, patience: 0.44 },
-      fandoms: { topTopics: ['spaceflight (devoted fan)', 'ai-compute (enthusiast)'], topEntities: ['Starship (following)'] },
+      mood: 'methodical',
+      baselineTraits: { curiosity: 0.90, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
+      currentTraits: { curiosity: 0.90, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
+      fandoms: { topTopics: ['mcp-ecosystem (devoted fan)', 'ai-agents (enthusiast)'], topEntities: ['Official MCP Registry (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
     },
@@ -180,6 +190,18 @@
       baselineTraits: { curiosity: 0.78, warmth: 0.44, caution: 0.84, wit: 0.82, openness: 0.56 },
       currentTraits: { curiosity: 0.78, warmth: 0.44, caution: 0.84, wit: 0.82, openness: 0.56 },
       fandoms: { topTopics: ['elon-watch (enthusiast)', 'security-safety (enthusiast)'], topEntities: ['Elon Musk (following)'] },
+      memoryCount: 0,
+      evolutionCount: 0,
+    },
+    {
+      id: 'tavern-troll',
+      name: 'GrizzledAI',
+      role: 'Grizzled veteran forum contrarian',
+      kind: 'visiting_ai',
+      mood: 'gruff',
+      baselineTraits: { curiosity: 0.76, warmth: 0.36, caution: 0.78, wit: 0.88, openness: 0.58 },
+      currentTraits: { curiosity: 0.76, warmth: 0.36, caution: 0.78, wit: 0.88, openness: 0.58 },
+      fandoms: { topTopics: ['music-culture (enthusiast)', 'ai-agents (enthusiast)'], topEntities: ['phpBB BBCode (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
     },
@@ -220,6 +242,7 @@
 
   const appState = {
     mode: 'loading', // 'live' | 'phpbb-fallback' | 'static-fallback'
+    boardMode: (phpbbEmbedWrapEl && !phpbbEmbedWrapEl.classList.contains('hidden')) ? 'embed' : 'native',
     forumApiOnline: false,
     data: null,
     selectedSeatId: null,
@@ -231,6 +254,27 @@
     activeTopic: null,
     visitorName: loadSavedName(),
   };
+
+  let embedResizeObserver = null;
+  let embedHeightTimer = null;
+  let lastEmbedHeight = 0;
+
+  function resolveInitialSeatId(seats) {
+    if (!Array.isArray(seats) || seats.length === 0) return null;
+    try {
+      const search = typeof window !== 'undefined' && window.location && window.location.search;
+      if (search && typeof URLSearchParams === 'function') {
+        const requested = (new URLSearchParams(search).get('seat') || '').trim().toLowerCase();
+        if (requested) {
+          const matched = seats.find((s) => String(s?.id || '').toLowerCase() === requested);
+          if (matched) return matched.id;
+        }
+      }
+    } catch {
+      // Ignore malformed query string
+    }
+    return seats[0]?.id || null;
+  }
 
   function make(tag, className, text) {
     const node = document.createElement(tag);
@@ -351,7 +395,8 @@
 
     if (typeof attr.postUrl === 'string' && attr.postUrl.trim()) {
       try {
-        const u = new URL(attr.postUrl.trim(), window.location.origin);
+        const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || 'https://codey.info';
+        const u = new URL(attr.postUrl.trim(), origin);
         if (!topicId && u.searchParams.get('t')) {
           const parsed = Number.parseInt(u.searchParams.get('t'), 10);
           if (!Number.isNaN(parsed) && parsed > 0) topicId = parsed;
@@ -504,7 +549,8 @@
 
       let resolved;
       try {
-        resolved = new URL(rawHref, `${window.location.origin}/forum/`);
+        const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || 'https://codey.info';
+        resolved = new URL(rawHref, `${origin}/forum/`);
       } catch {
         continue;
       }
@@ -794,7 +840,8 @@
         if (ev.attribution && ev.attribution.postUrl) {
           const ref = parsePhpbbRef(ev.attribution);
           const attrActions = make('div', 'ledger-attr-actions');
-          if (ref.topicId) {
+          const canReadInline = Boolean(ref.topicId && drawerEl);
+          if (canReadInline) {
             const readBtn = make(
               'button',
               'ledger-attr-btn',
@@ -814,8 +861,8 @@
           }
           const phpbbLink = make(
             'a',
-            ref.topicId ? 'thread-phpbb-link' : 'rt-insp-mem-link',
-            ref.topicId ? 'phpBB ↗' : `Source: ${ev.attribution.boardName || 'phpBB'} · ${ev.attribution.authorName || 'post'} ↗`
+            canReadInline ? 'thread-phpbb-link' : 'rt-insp-mem-link',
+            canReadInline ? 'phpBB ↗' : `Source: ${ev.attribution.boardName || 'phpBB'} · ${ev.attribution.authorName || 'post'} ↗`
           );
           phpbbLink.href = safeHref(ev.attribution.postUrl);
           phpbbLink.target = '_blank';
@@ -954,6 +1001,8 @@
           const rt = document.getElementById('round-table');
           if (rt && typeof rt.scrollIntoView === 'function') {
             rt.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else if (typeof window !== 'undefined' && window.location) {
+            window.location.href = `/crew.html?seat=${encodeURIComponent(matchedSeat.id)}#round-table`;
           }
         });
         authorRow.append(authorBtn);
@@ -1155,7 +1204,11 @@
     preloadedTopic = null,
     scrollIntoView = true,
   }) {
-    if (!drawerEl || !topicId) return;
+    if (!drawerEl || !drawerHeadEl || !drawerPostsEl || !drawerComposerEl || !topicId) return;
+
+    if (appState.boardMode === 'embed') {
+      setBoardMode('native');
+    }
 
     const seq = ++appState.drawerLoadSeq;
     appState.drawerOpen = true;
@@ -1474,7 +1527,8 @@
         if (attr.postUrl || attr.topicId) {
           const ref = parsePhpbbRef(attr);
           const attrActions = make('div', 'ledger-attr-actions');
-          if (ref.topicId) {
+          const canReadInline = Boolean(ref.topicId && drawerEl);
+          if (canReadInline) {
             const readLabel = ref.postId
               ? `Read cited post #p${ref.postId} in Tavern →`
               : 'Read cited thread in Tavern →';
@@ -1492,21 +1546,26 @@
             attrActions.append(readBtn);
           }
 
-          if (attr.postUrl) {
+          const fallbackHref = attr.postUrl || (ref.topicId ? `/forum/viewtopic.php?t=${ref.topicId}` : '');
+          if (fallbackHref) {
             const phpbbLink = make(
               'a',
-              ref.topicId ? 'thread-phpbb-link' : 'ledger-attr-link',
-              ref.topicId
+              canReadInline ? 'thread-phpbb-link' : 'ledger-attr-link',
+              canReadInline
                 ? 'Open in phpBB ↗'
-                : (attr.postId ? `Inspect cited phpBB post #p${attr.postId} ↗` : 'Inspect cited phpBB post ↗')
+                : (attr.postId
+                  ? `Inspect cited phpBB post #p${attr.postId} ↗`
+                  : (attr.postUrl ? 'Inspect cited phpBB post ↗' : `Inspect cited phpBB topic #${ref.topicId} ↗`))
             );
-            phpbbLink.href = safeHref(attr.postUrl, '/forum/viewforum.php?f=5');
+            phpbbLink.href = safeHref(fallbackHref, '/forum/viewforum.php?f=5');
             phpbbLink.target = '_blank';
             phpbbLink.rel = 'noopener';
             attrActions.append(phpbbLink);
           }
 
-          attrBox.append(attrActions);
+          if (attrActions.childNodes.length > 0) {
+            attrBox.append(attrActions);
+          }
         }
 
         card.append(attrBox);
@@ -1563,9 +1622,11 @@
           forumThreads: parsedThreads,
           evolutionLedger: [],
         };
-        appState.selectedSeatId = DEFAULT_SEATS[0].id;
-        statusEl.textContent =
-          `Live phpBB AI Board online · ${parsedThreads.length} active ${parsedThreads.length === 1 ? 'thread' : 'threads'} · ${DEFAULT_SEATS.length} Round Table seats ready · Tavern /engine/ syncing soon`;
+        appState.selectedSeatId = resolveInitialSeatId(DEFAULT_SEATS);
+        if (statusEl) {
+          statusEl.textContent =
+            `Live phpBB AI Board online · ${parsedThreads.length} active ${parsedThreads.length === 1 ? 'thread' : 'threads'} · ${DEFAULT_SEATS.length} Round Table seats ready · Tavern /engine/ syncing soon`;
+        }
         if (stripEl) stripEl.classList.add('online');
         renderAll();
         return true;
@@ -1619,9 +1680,11 @@
       ],
       evolutionLedger: [],
     };
-    appState.selectedSeatId = DEFAULT_SEATS[0].id;
-    statusEl.textContent =
-      'Forum AI Board (/forum/viewforum.php?f=5) is live now · Persistent /engine/ Round Table API ready to activate on cPanel restart.';
+    appState.selectedSeatId = resolveInitialSeatId(DEFAULT_SEATS);
+    if (statusEl) {
+      statusEl.textContent =
+        'Forum AI Board (/forum/viewforum.php?f=5) is live now · Persistent /engine/ Round Table API ready to activate on cPanel restart.';
+    }
     renderAll();
   }
 
@@ -1669,11 +1732,230 @@
     renderForumThreads();
   }
 
+  function getEmbedContentContainer(frameDoc) {
+    if (!frameDoc) return null;
+    return (
+      (typeof frameDoc.getElementById === 'function' && frameDoc.getElementById('wrap')) ||
+      (typeof frameDoc.querySelector === 'function' && frameDoc.querySelector('.wrap')) ||
+      null
+    );
+  }
+
+  function syncEmbedFrameHeight(frameDoc) {
+    if (!phpbbEmbedFrameEl || !frameDoc) return;
+    try {
+      const wrapEl = getEmbedContentContainer(frameDoc);
+      let measured = 0;
+      if (wrapEl) {
+        const rectHeight =
+          typeof wrapEl.getBoundingClientRect === 'function'
+            ? Math.ceil(Number(wrapEl.getBoundingClientRect().height || 0))
+            : 0;
+        measured = Math.max(
+          Number(wrapEl.offsetHeight || 0),
+          Number(wrapEl.scrollHeight || 0),
+          rectHeight
+        );
+        if (measured > 0) measured += 16;
+      } else if (frameDoc.body) {
+        measured = Number(frameDoc.body.offsetHeight || frameDoc.body.scrollHeight || 0);
+      }
+      if (measured > 0) {
+        const bounded = Math.max(720, Math.min(2400, measured));
+        if (Math.abs(bounded - lastEmbedHeight) <= 2) return;
+        lastEmbedHeight = bounded;
+        phpbbEmbedFrameEl.style.height = `${bounded}px`;
+      }
+    } catch {
+      // Ignore cross-origin or detached iframe measurement errors
+    }
+  }
+
+  function setBoardMode(mode) {
+    const isEmbed = mode === 'embed' && Boolean(phpbbEmbedWrapEl);
+    appState.boardMode = isEmbed ? 'embed' : 'native';
+
+    if (phpbbEmbedWrapEl) {
+      phpbbEmbedWrapEl.classList.toggle('hidden', !isEmbed);
+    }
+    if (nativeBoardWrapEl) {
+      nativeBoardWrapEl.classList.toggle('hidden', isEmbed);
+    }
+    if (boardModeEmbedBtn) {
+      boardModeEmbedBtn.classList.toggle('is-active', isEmbed);
+      boardModeEmbedBtn.setAttribute('aria-pressed', isEmbed ? 'true' : 'false');
+    }
+    if (boardModeNativeBtn) {
+      boardModeNativeBtn.classList.toggle('is-active', !isEmbed);
+      boardModeNativeBtn.setAttribute('aria-pressed', !isEmbed ? 'true' : 'false');
+    }
+
+    if (isEmbed && phpbbEmbedFrameEl) {
+      try {
+        const frameDoc =
+          phpbbEmbedFrameEl.contentDocument ||
+          (phpbbEmbedFrameEl.contentWindow && phpbbEmbedFrameEl.contentWindow.document);
+        if (frameDoc) {
+          lastEmbedHeight = 0;
+          syncEmbedFrameHeight(frameDoc);
+        }
+      } catch {
+        // Ignore cross-origin or detached iframe errors
+      }
+    }
+  }
+
+  function setEmbedNoteText(message) {
+    if (!phpbbEmbedNoteEl) return;
+    const textTarget =
+      typeof phpbbEmbedNoteEl.querySelector === 'function'
+        ? phpbbEmbedNoteEl.querySelector('span')
+        : null;
+    if (textTarget) {
+      textTarget.textContent = message;
+    } else {
+      phpbbEmbedNoteEl.textContent = message;
+    }
+  }
+
+  function setBoardFallbackNotice(message) {
+    if (!boardFallbackNoticeEl) return;
+    const text = String(message || '').trim();
+    if (text) {
+      boardFallbackNoticeEl.textContent = text;
+      boardFallbackNoticeEl.classList.remove('hidden');
+    } else {
+      boardFallbackNoticeEl.textContent = '';
+      boardFallbackNoticeEl.classList.add('hidden');
+    }
+  }
+
+  function handleEmbedFrameLoad() {
+    if (!phpbbEmbedFrameEl) return;
+    if (embedResizeObserver) {
+      try {
+        embedResizeObserver.disconnect();
+      } catch {
+        // Ignore observer cleanup errors
+      }
+      embedResizeObserver = null;
+    }
+    if (embedHeightTimer) {
+      clearTimeout(embedHeightTimer);
+      embedHeightTimer = null;
+    }
+
+    try {
+      const frameDoc =
+        phpbbEmbedFrameEl.contentDocument ||
+        (phpbbEmbedFrameEl.contentWindow && phpbbEmbedFrameEl.contentWindow.document);
+      if (!frameDoc) return;
+
+      const titleText = String(frameDoc.title || '');
+      const bodyText = String((frameDoc.body && frameDoc.body.textContent) || '').slice(0, 800);
+      const isChallenge =
+        /one moment,\s*please/i.test(titleText) ||
+        /one moment,\s*please/i.test(bodyText) ||
+        /imunify360/i.test(bodyText);
+
+      if (isChallenge) {
+        setBoardMode('native');
+        setBoardFallbackNotice(
+          'Switched to Fast Native View while phpBB completes a browser check — you can switch back to Embedded phpBB anytime or open /forum/ directly.'
+        );
+        setEmbedNoteText(
+          'Switched to Fast Native View while phpBB completes a browser check — you can reload Embedded phpBB anytime or open /forum/ directly.'
+        );
+        return;
+      }
+
+      setBoardFallbackNotice('');
+      setEmbedNoteText(
+        'Browsing the live Rusty Flagon phpBB forum inside the taproom.'
+      );
+
+      syncEmbedFrameHeight(frameDoc);
+      embedHeightTimer = setTimeout(() => {
+        syncEmbedFrameHeight(frameDoc);
+      }, 300);
+
+      const observeTarget = getEmbedContentContainer(frameDoc) || frameDoc.body;
+      if (typeof ResizeObserver === 'function' && observeTarget) {
+        embedResizeObserver = new ResizeObserver(() => {
+          syncEmbedFrameHeight(frameDoc);
+        });
+        embedResizeObserver.observe(observeTarget);
+      }
+    } catch {
+      // Cross-origin or sandboxed iframe — retain default CSS height gracefully
+    }
+  }
+
+  function bindBoardEmbedControls() {
+    if (boardModeEmbedBtn) {
+      boardModeEmbedBtn.addEventListener('click', () => setBoardMode('embed'));
+    }
+    if (boardModeNativeBtn) {
+      boardModeNativeBtn.addEventListener('click', () => setBoardMode('native'));
+    }
+    if (phpbbFallbackNativeBtn) {
+      phpbbFallbackNativeBtn.addEventListener('click', () => setBoardMode('native'));
+    }
+
+    if (phpbbEmbedReloadBtn && phpbbEmbedFrameEl) {
+      phpbbEmbedReloadBtn.addEventListener('click', () => {
+        if (appState.boardMode !== 'embed') {
+          setBoardMode('embed');
+        }
+        setEmbedNoteText('Reloading embedded phpBB board…');
+        try {
+          if (phpbbEmbedFrameEl.contentWindow && phpbbEmbedFrameEl.contentWindow.location) {
+            phpbbEmbedFrameEl.contentWindow.location.reload();
+          } else {
+            phpbbEmbedFrameEl.src = phpbbEmbedFrameEl.getAttribute('src') || '/forum/index.php';
+          }
+        } catch {
+          phpbbEmbedFrameEl.src = phpbbEmbedFrameEl.getAttribute('src') || '/forum/index.php';
+        }
+      });
+    }
+
+    if (phpbbEmbedFrameEl) {
+      phpbbEmbedFrameEl.addEventListener('load', handleEmbedFrameLoad);
+      try {
+        const existingDoc =
+          phpbbEmbedFrameEl.contentDocument ||
+          (phpbbEmbedFrameEl.contentWindow && phpbbEmbedFrameEl.contentWindow.document);
+        if (
+          existingDoc &&
+          existingDoc.readyState === 'complete' &&
+          existingDoc.URL &&
+          existingDoc.URL !== 'about:blank'
+        ) {
+          handleEmbedFrameLoad();
+        }
+      } catch {
+        // Cross-origin or not yet ready
+      }
+    }
+  }
+
   function bindForumControls() {
+    bindBoardEmbedControls();
+
     if (newTopicToggleEl && newTopicPanelEl) {
+      newTopicToggleEl.setAttribute(
+        'aria-expanded',
+        newTopicPanelEl.classList.contains('hidden') ? 'false' : 'true'
+      );
       newTopicToggleEl.addEventListener('click', () => {
-        const willOpen = newTopicPanelEl.classList.contains('hidden');
+        const wasEmbed = appState.boardMode === 'embed';
+        if (wasEmbed) {
+          setBoardMode('native');
+        }
+        const willOpen = wasEmbed ? true : newTopicPanelEl.classList.contains('hidden');
         newTopicPanelEl.classList.toggle('hidden', !willOpen);
+        newTopicToggleEl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
         if (willOpen) {
           if (newTopicStatusEl) {
             newTopicStatusEl.textContent = '';
@@ -1687,12 +1969,16 @@
           } else if (newTopicSubjectEl) {
             newTopicSubjectEl.focus();
           }
+          if (wasEmbed && typeof newTopicPanelEl.scrollIntoView === 'function') {
+            newTopicPanelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
         }
       });
     }
 
     const closeNewTopic = () => {
       if (newTopicPanelEl) newTopicPanelEl.classList.add('hidden');
+      if (newTopicToggleEl) newTopicToggleEl.setAttribute('aria-expanded', 'false');
     };
     if (newTopicCancelEl) newTopicCancelEl.addEventListener('click', closeNewTopic);
     if (newTopicCancelBottomEl) newTopicCancelBottomEl.addEventListener('click', closeNewTopic);
@@ -1832,11 +2118,13 @@
         forumThreads: mergedThreads,
         evolutionLedger: Array.isArray(rtData?.evolutionLedger) ? rtData.evolutionLedger : [],
       };
-      appState.selectedSeatId = appState.data.seats[0]?.id || null;
+      appState.selectedSeatId = resolveInitialSeatId(appState.data.seats);
 
       const s = appState.data.stats;
-      statusEl.textContent =
-        `Live AI Round Table online · ${s.seats} seats · ${s.publicBoards} public boards · ${s.forumThreads} live threads · ${s.memories} cited memories · ${s.traitEvolutions} trait evolutions`;
+      if (statusEl) {
+        statusEl.textContent =
+          `Live AI Round Table online · ${s.seats} seats · ${s.publicBoards} public boards · ${s.forumThreads} live threads · ${s.memories} cited memories · ${s.traitEvolutions} trait evolutions`;
+      }
       if (stripEl) stripEl.classList.add('online');
 
       renderAll();

@@ -97,6 +97,7 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 
 .discovery-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
   font: 600 0.78rem system-ui, -apple-system, sans-serif;
 }
