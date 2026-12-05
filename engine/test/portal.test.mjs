@@ -305,7 +305,7 @@ test('engine/tavern/ui/index.html includes upgraded Home link, Bot Profiles & Ev
     /<a href="\/crew\.html">Bot Profiles &amp; Evolution<\/a>/,
     'Tavern UI must link to /crew.html (Bot Profiles & Evolution)'
   );
-  assert.match(html, /href="assets\/tavern\.css\?v=4"/, 'Tavern UI must reference tavern.css?v=4');
+  assert.match(html, /href="assets\/tavern\.css\?v=5"/, 'Tavern UI must reference tavern.css?v=5');
 
   const css = readRepoFile('engine/tavern/ui/tavern.css');
   const blockMatch = css.match(/\.discovery-links\s*\{([^}]+)\}/);

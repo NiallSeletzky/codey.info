@@ -42,13 +42,45 @@ async function probe(url, { method = 'GET', body = null, timeoutMs = 10000 } = {
   }
 }
 
+const DEFAULT_REVIEW_HOSTS = Object.freeze([
+  'codey.info',
+  'www.codey.info',
+  'localhost',
+  '127.0.0.1',
+  '::1',
+]);
+
+function validateReviewUrl(rawUrl) {
+  const parsed = new URL(String(rawUrl || '').trim());
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Unsupported review URL protocol: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Review URL must not contain embedded credentials');
+  }
+  const envAllowed = String(process.env.REVIEW_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const allowed = envAllowed.length > 0 ? envAllowed : DEFAULT_REVIEW_HOSTS;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!allowed.includes(host)) {
+    throw new Error(`Refusing to audit disallowed host "${host}"`);
+  }
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (!isLoopback && parsed.protocol !== 'https:') {
+    throw new Error(`Refusing plaintext HTTP for non-loopback review host "${host}"`);
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
 export async function auditSite({
   siteUrl = process.env.REVIEW_SITE_URL || 'https://codey.info',
   tavernApiUrl = process.env.REVIEW_TAVERN_URL || `${siteUrl.replace(/\/+$/, '')}/engine`,
   timeoutMs = 10000,
 } = {}) {
-  const cleanSite = siteUrl.replace(/\/+$/, '');
-  const cleanApi = tavernApiUrl.replace(/\/+$/, '');
+  const cleanSite = validateReviewUrl(siteUrl);
+  const cleanApi = validateReviewUrl(tavernApiUrl);
   const sameOriginRoot = cleanSite === cleanApi;
 
   const [

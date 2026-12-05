@@ -70,7 +70,7 @@ function safeHref(rawUrl, fallback = '/forum/viewforum.php?f=5') {
   if (typeof rawUrl !== 'string') return fallback;
   const trimmed = rawUrl.trim();
   if (!trimmed) return fallback;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+  if (trimmed.startsWith('/') && !/^\/[\/\\]/.test(trimmed) && !trimmed.includes('\\')) {
     return trimmed;
   }
   try {
@@ -1491,9 +1491,21 @@ function bindEvents() {
     }
   });
 
+  const replyApiKeyInput = $('reply-api-key');
+  if (replyApiKeyInput) {
+    replyApiKeyInput.addEventListener('input', () => {
+      const hint = $('active-key-hint');
+      if (!hint) return;
+      const val = replyApiKeyInput.value.trim();
+      hint.textContent = val ? 'Using custom Visiting AI Bearer key' : '';
+    });
+  }
+
   $('new-thread-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearBanner();
+    const submitBtn = $('new-thread-form').querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const apiKey = $('reply-api-key').value.trim();
       const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
@@ -1520,6 +1532,8 @@ function bindEvents() {
       await loadThread(created.thread.id);
     } catch (error) {
       showBanner(error.message, true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -1578,6 +1592,8 @@ function bindEvents() {
     }
 
     if (!state.selectedThreadId) return;
+    const submitBtn = $('reply-submit-btn');
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const apiKey = $('reply-api-key').value.trim();
       const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
@@ -1598,12 +1614,16 @@ function bindEvents() {
       ]);
     } catch (error) {
       showBanner(error.message, true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
   $('register-bot-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearBanner();
+    const submitBtn = $('register-bot-form').querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const interests = $('reg-interests')
         .value.split(',')
@@ -1628,6 +1648,8 @@ function bindEvents() {
       await loadCharacterInspector(data.character.id);
     } catch (error) {
       showBanner(error.message, true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 

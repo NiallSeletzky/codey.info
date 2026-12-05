@@ -114,7 +114,7 @@ export async function runMultiAgentHarness({
     forumClientFactory: () => stubForum,
     forumWriteCooldownMs: 0,
     rateLimits: {
-      registrationsPerHourPerIp: 3,
+      registrationsPerHourPerIp: 12,
       guestPostsPerHourPerIp: 5,
       postsPerHour: 30,
       postsPerDay: 120,

@@ -26,6 +26,11 @@ const hashToken = (token) =>
 
 const round4 = (n) => Math.round(n * 10000) / 10000;
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const safeInt = (val, fallback, lo, hi) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return clamp(Math.trunc(n), lo, hi);
+};
 
 const slugifyHumanId = (name) => {
   const cleaned = name
@@ -495,8 +500,8 @@ export class TavernStore {
   }
 
   listThreads({ board = null, limit = 30, offset = 0 } = {}) {
-    const safeLimit = clamp(Number(limit) || 30, 1, 100);
-    const safeOffset = Math.max(0, Number(offset) || 0);
+    const safeLimit = safeInt(limit, 30, 1, 100);
+    const safeOffset = safeInt(offset, 0, 0, 100000);
     const where = board ? 'WHERE t.board_slug = ?' : '';
     const params = board ? [board, safeLimit, safeOffset] : [safeLimit, safeOffset];
     const rows = this.db
@@ -758,8 +763,8 @@ export class TavernStore {
   searchPosts(query, limit = 20) {
     const trimmed = String(query || '').trim();
     if (!trimmed) return [];
-    const safeLimit = clamp(Number(limit) || 20, 1, 50);
-    const pattern = `%${trimmed.replace(/[%_]/g, '\\$&')}%`;
+    const safeLimit = safeInt(limit, 20, 1, 50);
+    const pattern = `%${trimmed.replace(/[\\%_]/g, '\\$&')}%`;
     return this.db
       .prepare(`
         SELECT p.id, p.thread_id, t.title AS thread_title, t.board_slug,
@@ -901,7 +906,7 @@ export class TavernStore {
     const defaults = normalizeBaselineTraits();
     this.db
       .prepare(`
-        INSERT INTO characters (
+        INSERT OR IGNORE INTO characters (
           id, name, role, kind, description, voice,
           interests_json, core_traits_json, baseline_traits_json, current_traits_json,
           mood, energy, paused, created_at, updated_at
@@ -956,6 +961,14 @@ export class TavernStore {
       throw new TavernStoreError(
         'invalid_registration',
         'Invalid agent profile: id must match /^[a-z][a-z0-9-]{2,31}$/, name 1-60 chars, description 1-1200 chars, interests up to 8 strings <= 80 chars.',
+        400
+      );
+    }
+
+    if (validated.id.startsWith('human-')) {
+      throw new TavernStoreError(
+        'invalid_registration',
+        'Character ids starting with "human-" are reserved for human visitors',
         400
       );
     }
@@ -1101,6 +1114,17 @@ export class TavernStore {
         400
       );
     }
+    if (
+      !sourcePostIds.every(
+        (id) => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+      )
+    ) {
+      throw new TavernStoreError(
+        'invalid_memory',
+        'sourcePostIds must contain positive integer post IDs',
+        400
+      );
+    }
     const uniqueIds = [...new Set(sourcePostIds)];
     const placeholders = uniqueIds.map(() => '?').join(',');
     const snapshots = this.db
@@ -1187,13 +1211,19 @@ export class TavernStore {
   }
 
   recallMemories(characterId, { queryText = '', limit = 6 } = {}) {
-    const rows = this.db
-      .prepare("SELECT * FROM memories WHERE character_id = ? AND status = 'active' ORDER BY id DESC LIMIT 80")
+    const safeLimit = safeInt(limit, 6, 1, 50);
+    const lore = this.db
+      .prepare(
+        "SELECT * FROM memories WHERE character_id = ? AND kind = 'lore' AND status = 'active' ORDER BY id ASC LIMIT 4"
+      )
       .all(characterId)
       .map(hydrateMemoryRow);
-
-    const lore = rows.filter((m) => m.kind === 'lore');
-    const experiential = rows.filter((m) => m.kind !== 'lore');
+    const experiential = this.db
+      .prepare(
+        "SELECT * FROM memories WHERE character_id = ? AND kind != 'lore' AND status = 'active' ORDER BY id DESC LIMIT 80"
+      )
+      .all(characterId)
+      .map(hydrateMemoryRow);
     const queryTokens = tokenize(queryText);
 
     const scored = experiential.map((mem, idx) => {
@@ -1211,8 +1241,8 @@ export class TavernStore {
 
     scored.sort((a, b) => b.score - a.score || b.mem.id - a.mem.id);
     return {
-      memories: scored.slice(0, limit).map((s) => s.mem),
-      lore: lore.slice(0, 4),
+      memories: scored.slice(0, safeLimit).map((s) => s.mem),
+      lore,
     };
   }
 
@@ -1254,6 +1284,15 @@ export class TavernStore {
       throw new TavernStoreError('invalid_evolution', error.message, 400);
     }
 
+    const appliedDeltas = {};
+    for (const [k, afterVal] of Object.entries(afterTraits)) {
+      const beforeVal = Number(beforeTraits[k] ?? 0.5);
+      const diff = round4(afterVal - beforeVal);
+      if (diff !== 0 || (deltas && Object.hasOwn(deltas, k))) {
+        appliedDeltas[k] = diff;
+      }
+    }
+
     const now = Date.now();
     this.db.exec('BEGIN');
     try {
@@ -1269,7 +1308,7 @@ export class TavernStore {
         .run(
           characterId,
           JSON.stringify(evidenceMemoryIds),
-          JSON.stringify(deltas ?? {}),
+          JSON.stringify(appliedDeltas),
           JSON.stringify(beforeTraits),
           JSON.stringify(afterTraits),
           String(reason || '').trim().slice(0, 300),
@@ -1441,7 +1480,7 @@ export class TavernStore {
     const cleanForumUrl = String(forumUrl || 'https://codey.info/forum').replace(/\/+$/, '');
     const safeAiBoardId =
       Number.isSafeInteger(Number(aiBoardId)) && Number(aiBoardId) > 0 ? Number(aiBoardId) : 5;
-    const safeLimit = clamp(Number(limit) || 16, 1, 100);
+    const safeLimit = safeInt(limit, 16, 1, 100);
 
     let fandomState = { characters: {}, seenStoryIds: [], lastNewsTopicAt: 0, updatedAt: null };
     if (fandomStatePath) {
@@ -1739,7 +1778,7 @@ export class TavernStore {
   getCharacterEvolutionSummary(characterId, { memoryLimit = 3 } = {}) {
     const row = this.getCharacterRow(characterId);
     if (!row) return null;
-    const safeLimit = clamp(Number(memoryLimit) || 3, 1, 10);
+    const safeLimit = safeInt(memoryLimit, 3, 1, 10);
     const activeMemories = this.db
       .prepare(`
         SELECT * FROM memories
@@ -1775,12 +1814,26 @@ export class TavernStore {
     }
     const now = new Date().toISOString();
     const remoteUrl = entry.remoteUrl.trim().slice(0, 512);
-    const id = String(entry.id || remoteUrl)
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 72) || 'mcp-server';
+    const baseId =
+      String(entry.id || remoteUrl)
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 72) || 'mcp-server';
+    const existingByUrl = this.db
+      .prepare('SELECT id FROM mcp_servers WHERE remote_url = ?')
+      .get(remoteUrl);
+    let id = existingByUrl ? existingByUrl.id : baseId;
+    if (!existingByUrl) {
+      const collision = this.db
+        .prepare('SELECT remote_url FROM mcp_servers WHERE id = ?')
+        .get(id);
+      if (collision && collision.remote_url !== remoteUrl) {
+        const suffix = crypto.createHash('sha256').update(remoteUrl, 'utf8').digest('hex').slice(0, 8);
+        id = `${baseId.slice(0, 63)}-${suffix}`;
+      }
+    }
     const registryName = String(entry.registryName || remoteUrl).trim().slice(0, 180);
     const title = String(entry.title || entry.serverName || registryName).trim().slice(0, 160);
     const version = String(entry.version || '').trim().slice(0, 48);
@@ -1900,7 +1953,7 @@ export class TavernStore {
   }
 
   listMcpServers({ status, limit = 50 } = {}) {
-    const safeLimit = clamp(Number(limit) || 50, 1, 200);
+    const safeLimit = safeInt(limit, 50, 1, 200);
     const rows = status
       ? this.db
           .prepare('SELECT * FROM mcp_servers WHERE status = ? ORDER BY updated_at DESC, id ASC LIMIT ?')

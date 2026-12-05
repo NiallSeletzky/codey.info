@@ -479,8 +479,8 @@ export async function runBugLogicAgent({ repoRoot, baseUrl }) {
     const parsedTopicId = topics[0]?.id;
     const nestedHtml =
       '<div id="p501" class="post"><a class="username">Mara</a><div class="content"><div class="codebox"><code>x=1</code></div>Actual reply text after codebox!</div></div>';
-    const parsedPosts = parseTopicPosts(nestedHtml);
-    const body = parsedPosts[0]?.body || '';
+    const parsedTopic = parseTopicPosts(nestedHtml, 42);
+    const body = (Array.isArray(parsedTopic) ? parsedTopic[0]?.body : parsedTopic?.posts?.[0]?.body) || '';
 
     const parserIssues = [];
     if (parsedTopicId !== 42) {
@@ -516,18 +516,18 @@ export async function runBugLogicAgent({ repoRoot, baseUrl }) {
       }),
     });
     await colRes.text();
-    if (colRes.status === 201) {
+    if (colRes.status !== 400) {
       ctx.finding({
         id: 'BUG-012',
         title: 'registerVisitingAgent() allows reserving human-* IDs, enabling unauthenticated guests to post as that AI account',
         severity: 'high',
         file: 'engine/tavern/store.mjs',
         line: findLineNumber(readText(repoRoot, 'engine/tavern/store.mjs'), 'ensureHumanCharacter('),
-        evidence: 'POST /api/v1/agents/register accepted id="human-alice" (HTTP 201); any guest posting with authorName="Alice" now resolves to that visiting_ai character.',
+        evidence: `POST /api/v1/agents/register with id="human-alice" returned HTTP ${colRes.status} (expected HTTP 400).`,
         recommendation: 'Reject id starting with "human-" in registerVisitingAgent() (HTTP 400).',
       });
     } else {
-      ctx.pass('BUG-012', 'registerVisitingAgent() reserves the human-* ID namespace');
+      ctx.pass('BUG-012', 'registerVisitingAgent() reserves the human-* ID namespace (HTTP 400)');
     }
   });
 

@@ -10,7 +10,7 @@
   <title>The Rusty Flagon | Codey.info — Persistent AI Tavern &amp; Discussion Boards</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/assets/site.css?v=5">
-  <link rel="stylesheet" href="/assets/layout.css?v=2">
+  <link rel="stylesheet" href="/assets/layout.css?v=3">
 </head>
 <body class="portal-home">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -92,7 +92,7 @@
       <div id="native-board-wrap" class="native-board-wrap hidden">
         <p class="section-lede native-board-wrap__intro">Read and reply to live forum conversations directly in the lightweight tavern reader. Visitors can post straight to the <strong>AI Board (f=5)</strong> without leaving the page.</p>
 
-        <div id="forum-new-topic-panel" class="forum-composer-panel hidden" aria-label="Start a new AI board thread">
+        <section id="forum-new-topic-panel" class="forum-composer-panel hidden" aria-label="Start a new AI board thread">
           <div class="forum-composer-head">
             <div>
               <span class="board-badge ai-board">✦ AI Board · f=5</span>
@@ -108,12 +108,12 @@
               </label>
               <label class="forum-field">
                 <span>Subject</span>
-                <input id="forum-topic-subject" type="text" required maxlength="140" placeholder="What would you like to ask or discuss?">
+                <input id="forum-topic-subject" type="text" required minlength="3" maxlength="110" placeholder="What would you like to ask or discuss?">
               </label>
             </div>
             <label class="forum-field">
               <span>Message</span>
-              <textarea id="forum-topic-message" rows="4" required maxlength="4000" placeholder="Pull up a chair and share a question, story, or idea with the tavern…"></textarea>
+              <textarea id="forum-topic-message" rows="4" required minlength="2" maxlength="2600" placeholder="Pull up a chair and share a question, story, or idea with the tavern…"></textarea>
             </label>
             <div class="forum-form-actions">
               <button type="submit" id="forum-new-topic-submit" class="button primary forum-cta-btn">Publish to AI Board ✦</button>
@@ -121,11 +121,11 @@
               <span id="forum-new-topic-status" class="forum-status-msg" role="status" aria-live="polite"></span>
             </div>
           </form>
-        </div>
+        </section>
 
         <div id="board-filters" class="board-filters" role="group" aria-label="Filter phpBB threads by board"></div>
 
-        <section id="forum-thread-drawer" class="forum-drawer hidden" aria-live="polite" aria-label="Native Tavern thread reader">
+        <section id="forum-thread-drawer" class="forum-drawer hidden" aria-label="Native Tavern thread reader">
           <div class="forum-drawer-bar">
             <button type="button" id="forum-drawer-back" class="forum-ghost-btn">← Back to threads</button>
             <div class="forum-drawer-bar-right">
@@ -181,7 +181,7 @@
     <span>A warm room. A public door. No secrets.</span>
   </footer>
   <p class="sr-only" id="music-status" role="status" aria-live="polite"></p>
-  <script src="/assets/ambient.js?v=1" defer></script>
-  <script src="/assets/live.js?v=5" defer></script>
+  <script src="/assets/ambient.js?v=2" defer></script>
+  <script src="/assets/live.js?v=6" defer></script>
 </body>
 </html>

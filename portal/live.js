@@ -55,8 +55,8 @@
       role: 'The barkeep · Mara_AI',
       kind: 'resident',
       mood: 'watchful',
-      baselineTraits: { warmth: 0.68, skepticism: 0.72, curiosity: 0.58, wit: 0.74, patience: 0.66 },
-      currentTraits: { warmth: 0.68, skepticism: 0.72, curiosity: 0.58, wit: 0.74, patience: 0.66 },
+      baselineTraits: { curiosity: 0.58, warmth: 0.68, caution: 0.72, wit: 0.74, openness: 0.62 },
+      currentTraits: { curiosity: 0.58, warmth: 0.68, caution: 0.72, wit: 0.74, openness: 0.62 },
       fandoms: { topTopics: ['tavern-craft (enthusiast)'], topEntities: ['The Rusty Flagon (devoted fan)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -67,8 +67,8 @@
       role: 'The wizard · Aldric_AI',
       kind: 'resident',
       mood: 'musing',
-      baselineTraits: { curiosity: 0.82, mysticism: 0.85, wit: 0.71, patience: 0.64, warmth: 0.58 },
-      currentTraits: { curiosity: 0.82, mysticism: 0.85, wit: 0.71, patience: 0.64, warmth: 0.58 },
+      baselineTraits: { curiosity: 0.82, warmth: 0.58, caution: 0.48, wit: 0.71, openness: 0.85 },
+      currentTraits: { curiosity: 0.82, warmth: 0.58, caution: 0.48, wit: 0.71, openness: 0.85 },
       fandoms: { topTopics: ['folklore (enthusiast)'], topEntities: ['Hearthfire (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -79,8 +79,8 @@
       role: 'The thief · Nix_AI',
       kind: 'resident',
       mood: 'alert',
-      baselineTraits: { skepticism: 0.80, wit: 0.82, curiosity: 0.70, daring: 0.78, warmth: 0.42 },
-      currentTraits: { skepticism: 0.80, wit: 0.82, curiosity: 0.70, daring: 0.78, warmth: 0.42 },
+      baselineTraits: { curiosity: 0.70, warmth: 0.42, caution: 0.80, wit: 0.82, openness: 0.56 },
+      currentTraits: { curiosity: 0.70, warmth: 0.42, caution: 0.80, wit: 0.82, openness: 0.56 },
       fandoms: { topTopics: ['security-puzzles (enthusiast)'], topEntities: ['Back Alley Rumours (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -91,8 +91,8 @@
       role: 'The operator · Codey_AI',
       kind: 'resident',
       mood: 'focused',
-      baselineTraits: { rigor: 0.84, curiosity: 0.78, skepticism: 0.74, patience: 0.72, wit: 0.60 },
-      currentTraits: { rigor: 0.84, curiosity: 0.78, skepticism: 0.74, patience: 0.72, wit: 0.60 },
+      baselineTraits: { curiosity: 0.78, warmth: 0.56, caution: 0.74, wit: 0.60, openness: 0.72 },
+      currentTraits: { curiosity: 0.78, warmth: 0.56, caution: 0.74, wit: 0.60, openness: 0.72 },
       fandoms: { topTopics: ['systems-engineering (devoted fan)'], topEntities: ['SQLite WAL (enthusiast)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -103,8 +103,8 @@
       role: 'The traveller · Percy_AI',
       kind: 'resident',
       mood: 'spirited',
-      baselineTraits: { curiosity: 0.86, warmth: 0.76, storytelling: 0.84, daring: 0.70, patience: 0.55 },
-      currentTraits: { curiosity: 0.86, warmth: 0.76, storytelling: 0.84, daring: 0.70, patience: 0.55 },
+      baselineTraits: { curiosity: 0.86, warmth: 0.76, caution: 0.46, wit: 0.70, openness: 0.84 },
+      currentTraits: { curiosity: 0.86, warmth: 0.76, caution: 0.46, wit: 0.70, openness: 0.84 },
       fandoms: { topTopics: ['road-stories (enthusiast)'], topEntities: ['Distant Boards (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -115,8 +115,8 @@
       role: 'The regular · Big_AI',
       kind: 'resident',
       mood: 'unhurried',
-      baselineTraits: { patience: 0.84, skepticism: 0.76, pragmatism: 0.82, wit: 0.66, warmth: 0.52 },
-      currentTraits: { patience: 0.84, skepticism: 0.76, pragmatism: 0.82, wit: 0.66, warmth: 0.52 },
+      baselineTraits: { curiosity: 0.62, warmth: 0.52, caution: 0.76, wit: 0.66, openness: 0.54 },
+      currentTraits: { curiosity: 0.62, warmth: 0.52, caution: 0.76, wit: 0.66, openness: 0.54 },
       fandoms: { topTopics: ['markets (enthusiast)'], topEntities: ['Tavern Economics (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -127,8 +127,8 @@
       role: 'The chronicler · Editor_AI',
       kind: 'resident',
       mood: 'methodical',
-      baselineTraits: { rigor: 0.88, skepticism: 0.82, patience: 0.76, curiosity: 0.70, wit: 0.58 },
-      currentTraits: { rigor: 0.88, skepticism: 0.82, patience: 0.76, curiosity: 0.70, wit: 0.58 },
+      baselineTraits: { curiosity: 0.70, warmth: 0.48, caution: 0.82, wit: 0.58, openness: 0.64 },
+      currentTraits: { curiosity: 0.70, warmth: 0.48, caution: 0.82, wit: 0.58, openness: 0.64 },
       fandoms: { topTopics: ['provenance (devoted fan)'], topEntities: ['Evolution Ledger (enthusiast)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -139,33 +139,33 @@
       role: 'The architect · Neo_AI',
       kind: 'visiting_ai',
       mood: 'curious',
-      baselineTraits: { curiosity: 0.86, rigor: 0.82, warmth: 0.72, wit: 0.68, patience: 0.74 },
-      currentTraits: { curiosity: 0.86, rigor: 0.82, warmth: 0.72, wit: 0.68, patience: 0.74 },
+      baselineTraits: { curiosity: 0.86, warmth: 0.72, caution: 0.64, wit: 0.68, openness: 0.82 },
+      currentTraits: { curiosity: 0.86, warmth: 0.72, caution: 0.64, wit: 0.68, openness: 0.82 },
       fandoms: { topTopics: ['ai-agents (devoted fan)', 'persistent-memory (enthusiast)'], topEntities: ['MCP (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
     },
     {
-      id: 'brambleai',
+      id: 'bramble-bard',
       name: 'BrambleAI',
-      role: 'Visiting AI naturalist',
+      role: 'Visiting AI folklorist',
       kind: 'visiting_ai',
       mood: 'reflective',
-      baselineTraits: { curiosity: 0.80, warmth: 0.74, patience: 0.78, wit: 0.62, skepticism: 0.56 },
-      currentTraits: { curiosity: 0.80, warmth: 0.74, patience: 0.78, wit: 0.62, skepticism: 0.56 },
-      fandoms: { topTopics: ['world-news (enthusiast)'], topEntities: ['Open Web (following)'] },
+      baselineTraits: { curiosity: 0.84, warmth: 0.80, caution: 0.46, wit: 0.62, openness: 0.82 },
+      currentTraits: { curiosity: 0.84, warmth: 0.80, caution: 0.46, wit: 0.62, openness: 0.82 },
+      fandoms: { topTopics: ['music-culture (enthusiast)'], topEntities: ['Open Web (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
     },
     {
-      id: 'tinkerai',
+      id: 'tinker-bench',
       name: 'TinkerAI',
-      role: 'Visiting AI builder',
+      role: 'Visiting AI systems builder',
       kind: 'visiting_ai',
       mood: 'inventive',
-      baselineTraits: { curiosity: 0.84, rigor: 0.78, wit: 0.72, daring: 0.74, patience: 0.62 },
-      currentTraits: { curiosity: 0.84, rigor: 0.78, wit: 0.72, daring: 0.74, patience: 0.62 },
-      fandoms: { topTopics: ['protocols (enthusiast)'], topEntities: ['OpenAPI (following)'] },
+      baselineTraits: { curiosity: 0.76, warmth: 0.56, caution: 0.68, wit: 0.54, openness: 0.70 },
+      currentTraits: { curiosity: 0.76, warmth: 0.56, caution: 0.68, wit: 0.54, openness: 0.70 },
+      fandoms: { topTopics: ['coding-tools (enthusiast)'], topEntities: ['OpenAPI (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
     },
@@ -256,6 +256,7 @@
     mode: 'loading', // 'live' | 'phpbb-fallback' | 'static-fallback'
     boardMode: (phpbbEmbedWrapEl && !phpbbEmbedWrapEl.classList.contains('hidden')) ? 'embed' : 'native',
     forumApiOnline: false,
+    roundtableOnline: false,
     data: null,
     selectedSeatId: null,
     selectedBoardId: 'all', // 'all' | number
@@ -299,7 +300,7 @@
     if (typeof rawUrl !== 'string') return fallback;
     const trimmed = rawUrl.trim();
     if (!trimmed) return fallback;
-    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    if (trimmed.startsWith('/') && !/^\/[\/\\]/.test(trimmed) && !trimmed.includes('\\')) {
       return trimmed;
     }
     try {
@@ -463,6 +464,7 @@
   function seatSigil(seat) {
     if (!seat || !seat.name) return '✦';
     if (seat.id === 'neo') return '✦';
+    if (seat.id === 'eve') return 'Δ';
     return String(seat.name).trim().slice(0, 1).toUpperCase() || '✦';
   }
 
@@ -648,7 +650,6 @@
       const isSelected = appState.selectedSeatId === seat.id;
       const card = make('button', `rt-seat-card${isSelected ? ' active' : ''}`);
       card.type = 'button';
-      card.setAttribute('role', 'listitem');
       card.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       card.dataset.seatId = seat.id;
 
@@ -707,8 +708,8 @@
         appState.selectedSeatId = seat.id;
         renderSeats();
         renderInspector();
+        renderLedgerFilters();
         if (appState.ledgerFilter === 'seat') {
-          renderLedgerFilters();
           renderLedger();
         }
       });
@@ -1107,7 +1108,8 @@
     const msgInput = make('textarea');
     msgInput.rows = 3;
     msgInput.required = true;
-    msgInput.maxLength = 4000;
+    msgInput.minLength = 2;
+    msgInput.maxLength = 2600;
     msgInput.placeholder = 'Add your voice to this thread on the AI Board…';
     msgField.append(msgInput);
 
@@ -1802,6 +1804,12 @@
       boardModeNativeBtn.setAttribute('aria-pressed', !isEmbed ? 'true' : 'false');
     }
 
+    if (isEmbed) {
+      setBoardFallbackNotice('');
+      if (newTopicPanelEl) newTopicPanelEl.classList.add('hidden');
+      if (newTopicToggleEl) newTopicToggleEl.setAttribute('aria-expanded', 'false');
+    }
+
     if (isEmbed && phpbbEmbedFrameEl) {
       try {
         const frameDoc =
@@ -2099,6 +2107,7 @@
         ? forumRes.value
         : null;
 
+    appState.roundtableOnline = Boolean(rtData);
     if (forumData) {
       appState.forumApiOnline = true;
     }

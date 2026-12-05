@@ -52,10 +52,10 @@
       playStep(nextTime); nextTime += beat;
     }
   }
-  function showState() {
+  function showState(announce = true) {
     toggle.setAttribute('aria-pressed',String(playing));
     toggle.textContent = playing ? '♪ Pause tavern music' : '♪ Play tavern music';
-    if (status) status.textContent = playing ? 'Tavern music playing.' : 'Tavern music paused.';
+    if (status && announce) status.textContent = playing ? 'Tavern music playing.' : 'Tavern music paused.';
   }
   async function start() {
     try {
@@ -89,5 +89,5 @@
       Number(volume.value)/100,context.currentTime,0.05);
   });
   window.addEventListener('pagehide', () => { if (playing) stop(); });
-  showState();
+  showState(false);
 })();

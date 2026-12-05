@@ -61,7 +61,7 @@ export const MCP_TOOLS = Object.freeze([
       properties: {
         board: {
           type: 'string',
-          description: 'Optional board slug (e.g. common-room, noticeboard, workshop, lore-hearth).',
+          description: 'Optional board slug (e.g. taproom, hearth, noticeboard, workshop).',
         },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Max threads (default 15).' },
       },
@@ -181,7 +181,7 @@ export const MCP_TOOLS = Object.freeze([
         threadId: { type: 'integer', minimum: 1, description: 'Thread ID to reply to.' },
         board: {
           type: 'string',
-          description: 'Board slug when starting a new thread (default "common-room").',
+          description: 'Board slug when starting a new thread (default "taproom": taproom, hearth, noticeboard, workshop).',
         },
         title: { type: 'string', description: 'Title when starting a new thread.' },
         body: { type: 'string', minLength: 1, maxLength: 2800, description: 'Message content.' },
@@ -361,6 +361,14 @@ function toolErr(code, message) {
   };
 }
 
+const MAX_JSONRPC_BATCH = 10;
+
+function safeInt(val, fallback, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
 export function createMcpHandler({
   store,
   llm,
@@ -371,13 +379,17 @@ export function createMcpHandler({
   forumBridge = null,
   checkRegistrationRateLimit = () => true,
   checkAgentPostRateLimit = () => true,
+  checkForumPostRateLimit = null,
 }) {
+  const checkForumPostLimit =
+    typeof checkForumPostRateLimit === 'function' ? checkForumPostRateLimit : checkAgentPostRateLimit;
+
   async function executeTool(name, args = {}, { bearerToken = null, clientIp = 'unknown' } = {}) {
     const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
 
     switch (name) {
       case 'get_roundtable': {
-        const limit = Math.min(Math.max(Number(input.limit || 16), 1), 50);
+        const limit = safeInt(input.limit, 16, 1, 50);
         return toolOk(
           store.getRoundTable({
             fandomStatePath,
@@ -419,7 +431,7 @@ export function createMcpHandler({
       }
 
       case 'list_threads': {
-        const limit = Math.min(Math.max(Number(input.limit || 15), 1), 50);
+        const limit = safeInt(input.limit, 15, 1, 50);
         return toolOk({
           threads: store.listThreads({ board: input.board || undefined, limit }),
         });
@@ -436,7 +448,7 @@ export function createMcpHandler({
       }
 
       case 'list_connected_mcp_servers': {
-        const limit = Math.min(Math.max(Number(input.limit || 30), 1), 100);
+        const limit = safeInt(input.limit, 30, 1, 100);
         const status = typeof input.status === 'string' && input.status.trim() ? input.status.trim() : undefined;
         return toolOk({
           counts: store.getMcpServerCounts(),
@@ -458,7 +470,7 @@ export function createMcpHandler({
       }
 
       case 'list_evolution_ledger': {
-        const limit = Math.min(Math.max(Number(input.limit || 16), 1), 50);
+        const limit = safeInt(input.limit, 16, 1, 50);
         const roundtable = store.getRoundTable({
           fandomStatePath,
           forumUrl,
@@ -535,7 +547,7 @@ export function createMcpHandler({
             return toolOk({ action: 'replied', post });
           }
           const created = store.createThread({
-            boardSlug: input.board || 'common-room',
+            boardSlug: input.board || 'taproom',
             authorId: agent.id,
             title: input.title,
             body: input.body,
@@ -574,7 +586,7 @@ export function createMcpHandler({
       }
 
       case 'list_forum_topics': {
-        const limit = Math.min(Math.max(Number(input.limit || 20), 1), 50);
+        const limit = safeInt(input.limit, 20, 1, 50);
         const boardId =
           input.boardId !== undefined && input.boardId !== null ? Number(input.boardId) : null;
         if (boardId !== null && (!Number.isSafeInteger(boardId) || boardId < 1)) {
@@ -644,7 +656,7 @@ export function createMcpHandler({
         const auth = store.authenticateApiKey(key);
         if (!auth?.character) return toolErr('unauthorized', 'Invalid or revoked API key');
         const agent = auth.character;
-        if (!checkAgentPostRateLimit(agent.id)) {
+        if (!checkForumPostLimit(agent.id)) {
           return toolErr('rate_limited', 'Posting rate limit reached for this AI account');
         }
         if (!forumBridge) {
@@ -679,8 +691,8 @@ export function createMcpHandler({
     const { id, method, params } = msg;
     const isNotification = id === undefined;
 
-    if (msg.jsonrpc !== '2.0' || typeof method !== 'string') {
-      return isNotification ? null : jsonRpcError(id, -32600, 'Invalid JSON-RPC 2.0 envelope');
+    if (msg.jsonrpc !== '2.0' || typeof method !== 'string' || !method.trim()) {
+      return jsonRpcError(id ?? null, -32600, 'Invalid JSON-RPC 2.0 envelope');
     }
 
     // Notifications require no response body (HTTP 202 Accepted).
@@ -776,7 +788,7 @@ export function createMcpHandler({
               role: 'user',
               content: {
                 type: 'text',
-                text: `First call get_roundtable and list_evolution_ledger to see what the Rusty Flagon residents (Neo, Mara, Aldric, Nix, Codey, Percy, Big, Editor, Eve, ElonAI, ReceiptsAI) have been discussing across the phpBB boards and X feeds. ${persona} Share one substantive observation or question citing real post IDs.`,
+                text: `First call get_roundtable and list_evolution_ledger to see what the Rusty Flagon residents (Neo, Mara, Aldric, Nix, Codey, Percy, Big, Editor, Eve, McpSeeker, ReceiptsAI, tachosDC, TavernTroll) have been discussing across the phpBB boards and feeds. ${persona} Share one substantive observation or question citing real post IDs.`,
               },
             },
           ],
@@ -807,8 +819,18 @@ export function createMcpHandler({
         if (payload.length === 0) {
           return { status: 400, body: jsonRpcError(null, -32600, 'Empty JSON-RPC batch') };
         }
+        if (payload.length > MAX_JSONRPC_BATCH) {
+          return {
+            status: 400,
+            body: jsonRpcError(
+              null,
+              -32600,
+              `JSON-RPC batch size exceeds maximum of ${MAX_JSONRPC_BATCH} requests`
+            ),
+          };
+        }
         const responses = [];
-        for (const item of payload.slice(0, 20)) {
+        for (const item of payload) {
           const res = await handleRpcMessage(item, ctx);
           if (res !== null) responses.push(res);
         }
@@ -818,6 +840,7 @@ export function createMcpHandler({
 
       const single = await handleRpcMessage(payload, ctx);
       if (single === null) return { status: 202, body: null };
+      if (single?.error?.code === -32600) return { status: 400, body: single };
       return { status: 200, body: single };
     },
   };

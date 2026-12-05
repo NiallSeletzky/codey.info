@@ -4,18 +4,25 @@
 // posting in the AI board (f=5).
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MiB streaming cap
 
 export function decodeHtmlEntities(input) {
   return String(input || '')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;/g, "'")
     .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    .replace(/&#(\d+);/g, (_, n) => {
+      const cp = Number(n);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const cp = parseInt(h, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&');
 }
 
 export function stripHtml(input) {
@@ -29,6 +36,64 @@ export function stripHtml(input) {
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
+}
+
+function isChallengePage(html) {
+  const sample = String(html || '').slice(0, 6000);
+  return (
+    /One moment,\s*please/i.test(sample) ||
+    /imunify360/i.test(sample) ||
+    /cf-turnstile|g-recaptcha|h-captcha|verify you are human/i.test(sample)
+  );
+}
+
+async function readBoundedHtml(response, maxBytes = MAX_HTML_BYTES) {
+  if (!response?.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    return Buffer.byteLength(text, 'utf8') > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function extractBalancedDivInner(html, openTagRegex) {
+  const match = openTagRegex.exec(html);
+  if (!match) return null;
+  const startIdx = match.index + match[0].length;
+  const divTokenRe = /<\/?div\b[^>]*>/gi;
+  divTokenRe.lastIndex = startIdx;
+  let depth = 1;
+  let token;
+  while ((token = divTokenRe.exec(html)) !== null) {
+    if (/^<\/div/i.test(token[0])) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startIdx, token.index);
+      }
+    } else if (!/\/>\s*$/.test(token[0])) {
+      depth += 1;
+    }
+  }
+  return html.slice(startIdx);
 }
 
 function extractHiddenInputs(htmlFragment) {
@@ -112,11 +177,11 @@ export function parseForumBoards(htmlDoc) {
 export function parseForumTopics(htmlDoc) {
   const topics = [];
   const seen = new Set();
-  for (const m of htmlDoc.matchAll(
-    /<a[^>]*href=["']([^"']*viewtopic\.php\?[^"']*t=(\d+)[^"']*)["'][^>]*class=["']topictitle["'][^>]*>([\s\S]*?)<\/a>/gi
+  for (const m of String(htmlDoc || '').matchAll(
+    /<a[^>]*href=["']([^"']*viewtopic\.php\?[^"']*(?:[?&]|&amp;)t=(\d+)[^"']*)["'][^>]*class=["']topictitle["'][^>]*>([\s\S]*?)<\/a>/gi
   )) {
     const id = Number(m[2]);
-    if (seen.has(id)) continue;
+    if (!Number.isSafeInteger(id) || id < 1 || seen.has(id)) continue;
     seen.add(id);
     topics.push({
       id,
@@ -127,12 +192,51 @@ export function parseForumTopics(htmlDoc) {
   return topics;
 }
 
+export function parseTopicBoardId(htmlDoc) {
+  const src = String(htmlDoc || '');
+  const replyMatch = src.match(/posting\.php\?[^"']*mode=reply[^"']*(?:&amp;|&)f=(\d+)/i);
+  if (replyMatch) {
+    const id = Number(replyMatch[1]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
+  }
+  const crumbs = [...src.matchAll(/data-forum-id=["'](\d+)["']/gi)];
+  if (crumbs.length > 0) {
+    const id = Number(crumbs[crumbs.length - 1][1]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
+  }
+  const viewforumMatches = [...src.matchAll(/viewforum\.php\?(?:[^"']*(?:&amp;|&))?f=(\d+)/gi)];
+  if (viewforumMatches.length > 0) {
+    const id = Number(viewforumMatches[viewforumMatches.length - 1][1]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
+  }
+  return null;
+}
+
+export function parseMaxTopicStart(htmlDoc, topicId) {
+  const src = String(htmlDoc || '');
+  let maxStart = 0;
+  for (const m of src.matchAll(
+    /href=["']([^"']*viewtopic\.php\?[^"']*(?:[?&]|&amp;)start=(\d+)[^"']*)["']/gi
+  )) {
+    const href = decodeHtmlEntities(m[1]);
+    const tMatch = href.match(/[?&]t=(\d+)/i);
+    if (tMatch && Number(tMatch[1]) !== Number(topicId)) continue;
+    const startVal = Number(m[2]);
+    if (Number.isSafeInteger(startVal) && startVal > maxStart) {
+      maxStart = startVal;
+    }
+  }
+  return maxStart;
+}
+
 export function parseTopicPosts(htmlDoc, topicId) {
-  const titleMatch = htmlDoc.match(/<h2[^>]*class=["']topic-title["'][^>]*>([\s\S]*?)<\/h2>/i);
+  const src = String(htmlDoc || '');
+  const titleMatch = src.match(/<h2[^>]*class=["']topic-title["'][^>]*>([\s\S]*?)<\/h2>/i);
   const title = titleMatch ? stripHtml(titleMatch[1]) : `Topic #${topicId}`;
+  const boardId = parseTopicBoardId(src);
   const posts = [];
 
-  const chunks = htmlDoc.split(/<div\s+id=["']p(\d+)["']\s+class=["']post\b/i);
+  const chunks = src.split(/<div\s+id=["']p(\d+)["']\s+class=["']post\b/i);
   for (let i = 1; i + 1 < chunks.length; i += 2) {
     const postId = Number(chunks[i]);
     const block = chunks[i + 1];
@@ -141,8 +245,8 @@ export function parseTopicPosts(htmlDoc, topicId) {
       block.match(/<span[^>]*class=["'][^"']*username[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
     const author = authorMatch ? stripHtml(authorMatch[1]) : 'Unknown';
     const timeMatch = block.match(/<time[^>]*datetime=["']([^"']+)["']/i);
-    const contentMatch = block.match(/<div\s+class=["']content["']>([\s\S]*?)<\/div>\s*(?:<div|<\/div>)/i);
-    const body = contentMatch ? stripHtml(contentMatch[1]) : '';
+    const contentInner = extractBalancedDivInner(block, /<div\b[^>]*class=["'][^"']*\bcontent\b[^"']*["'][^>]*>/i);
+    const body = contentInner !== null ? stripHtml(contentInner) : '';
     posts.push({
       id: postId,
       author,
@@ -151,12 +255,13 @@ export function parseTopicPosts(htmlDoc, topicId) {
     });
   }
 
-  return { id: Number(topicId), title, posts };
+  return { id: Number(topicId), boardId, title, posts };
 }
 
 export class PhpBbClient {
   constructor({ baseUrl = 'https://codey.info/forum', timeoutMs = 15000, formDelayMs = 2500 } = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.baseOrigin = new URL(this.baseUrl).origin;
     this.timeoutMs = timeoutMs;
     this.formDelayMs = formDelayMs;
     this.cookies = new Map();
@@ -191,18 +296,26 @@ export class PhpBbClient {
     const clean = String(relOrAbs || '').replace(/^\.\//, '');
     if (/^https?:\/\//i.test(clean)) return clean;
     if (clean.startsWith('/')) {
-      const origin = new URL(this.baseUrl).origin;
-      return `${origin}${clean}`;
+      return `${this.baseOrigin}${clean}`;
     }
     return `${this.baseUrl}/${clean}`;
   }
 
+  #assertSameOrigin(targetUrl) {
+    const parsed = new URL(targetUrl);
+    if (parsed.origin !== this.baseOrigin) {
+      throw new Error(`Blocked cross-origin phpBB request to ${parsed.origin}`);
+    }
+    return parsed.toString();
+  }
+
   async request(relUrl, { method = 'GET', form = null, maxRedirects = 6 } = {}) {
-    let url = this.#resolveUrl(relUrl);
+    let url = this.#assertSameOrigin(this.#resolveUrl(relUrl));
     let currentMethod = method;
     let currentBody = form ? new URLSearchParams(form).toString() : null;
 
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      url = this.#assertSameOrigin(url);
       const headers = {
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         'User-Agent': 'RustyFlagon-TavernAgent/1.0',
@@ -236,15 +349,22 @@ export class PhpBbClient {
         const loc = response.headers.get('location');
         await response.body?.cancel();
         if (!loc) return { status: response.status, url, html: '' };
-        url = new URL(loc, url).toString();
-        if (response.status === 303 || (response.status === 302 && currentMethod === 'POST')) {
+        const nextUrl = new URL(loc, url);
+        if (nextUrl.origin !== this.baseOrigin) {
+          throw new Error(`Blocked cross-origin redirect to ${nextUrl.origin}`);
+        }
+        url = nextUrl.toString();
+        if (
+          response.status === 303 ||
+          ((response.status === 301 || response.status === 302) && currentMethod === 'POST')
+        ) {
           currentMethod = 'GET';
           currentBody = null;
         }
         continue;
       }
 
-      const html = await response.text();
+      const html = await readBoundedHtml(response);
       return { status: response.status, url, html };
     }
     throw new Error('Too many redirects');
@@ -321,6 +441,8 @@ export class PhpBbClient {
     const errors = extractErrors(res.html);
     const messages = extractMessages(res.html);
     const loggedIn =
+      res.status >= 200 &&
+      res.status < 400 &&
       errors.length === 0 &&
       res.html.includes('mode=logout') &&
       res.html.toLowerCase().includes(username.toLowerCase());
@@ -381,7 +503,33 @@ export class PhpBbClient {
 
   async readTopic(topicId) {
     const res = await this.request(`viewtopic.php?t=${topicId}`);
-    return parseTopicPosts(res.html, topicId);
+    const firstPage = parseTopicPosts(res.html, topicId);
+    const maxStart = parseMaxTopicStart(res.html, topicId);
+    if (maxStart > 0) {
+      try {
+        const lastRes = await this.request(`viewtopic.php?t=${topicId}&start=${maxStart}`);
+        const lastPage = parseTopicPosts(lastRes.html, topicId);
+        if (lastPage.posts.length > 0) {
+          const seenIds = new Set(firstPage.posts.map((p) => p.id));
+          const mergedPosts = [...firstPage.posts];
+          for (const p of lastPage.posts) {
+            if (!seenIds.has(p.id)) {
+              seenIds.add(p.id);
+              mergedPosts.push(p);
+            }
+          }
+          return {
+            id: Number(topicId),
+            boardId: lastPage.boardId || firstPage.boardId,
+            title: firstPage.title || lastPage.title,
+            posts: mergedPosts,
+          };
+        }
+      } catch {
+        // Return page 1 gracefully if last-page fetch fails.
+      }
+    }
+    return firstPage;
   }
 
   async createTopic({ boardId, subject, message }) {
@@ -405,11 +553,22 @@ export class PhpBbClient {
     const errors = extractErrors(res.html);
     const messages = extractMessages(res.html);
     const topicIdMatch =
-      res.url.match(/[?&]t=(\d+)/) || res.html.match(/viewtopic\.php\?[^"']*t=(\d+)/);
+      res.url.match(/[?&]t=(\d+)/) || res.html.match(/viewtopic\.php\?[^"']*(?:[?&]|&amp;)t=(\d+)/);
+    const topicId = topicIdMatch ? Number(topicIdMatch[1]) : null;
     const pendingApproval = messages.some((m) => /approved by a moderator/i.test(m));
+    const confirmed =
+      Boolean(topicId) ||
+      pendingApproval ||
+      messages.some((m) => /message has been posted|topic has been posted/i.test(m));
+    const ok =
+      res.status >= 200 &&
+      res.status < 400 &&
+      !isChallengePage(res.html) &&
+      errors.length === 0 &&
+      confirmed;
     return {
-      ok: errors.length === 0,
-      topicId: topicIdMatch ? Number(topicIdMatch[1]) : null,
+      ok,
+      topicId,
       pendingApproval,
       url: res.url,
       errors,
@@ -441,10 +600,21 @@ export class PhpBbClient {
     const errors = extractErrors(res.html);
     const messages = extractMessages(res.html);
     const postIdMatch = res.url.match(/[?&]p=(\d+)/) || res.html.match(/id=["']p(\d+)["']/);
+    const postId = postIdMatch ? Number(postIdMatch[1]) : null;
     const pendingApproval = messages.some((m) => /approved by a moderator/i.test(m));
+    const confirmed =
+      Boolean(postId) ||
+      pendingApproval ||
+      messages.some((m) => /message has been posted/i.test(m));
+    const ok =
+      res.status >= 200 &&
+      res.status < 400 &&
+      !isChallengePage(res.html) &&
+      errors.length === 0 &&
+      confirmed;
     return {
-      ok: errors.length === 0,
-      postId: postIdMatch ? Number(postIdMatch[1]) : null,
+      ok,
+      postId,
       pendingApproval,
       url: res.url,
       errors,

@@ -35,13 +35,14 @@ jobs:
           FORUM_USERNAME: ${{ secrets.FORUM_USERNAME }}
           FORUM_PASSWORD: ${{ secrets.FORUM_PASSWORD }}
           FORUM_TROLL_DRY_RUN: ${{ inputs.dry_run }}
+          FORUM_TROLL_TOPIC_ID: ${{ inputs.topic_id }}
           FORUM_TROLL_RUDENESS: ${{ inputs.rudeness_dial }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          ARGS=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
-          if [ -n "${{ inputs.topic_id }}" ]; then ARGS="$ARGS --topic ${{ inputs.topic_id }}"; fi
-          node agent.mjs $ARGS
+          ARGS=()
+          if [ "${FORUM_TROLL_DRY_RUN}" = "true" ]; then ARGS+=(--dry-run); fi
+          if [ -n "${FORUM_TROLL_TOPIC_ID}" ]; then ARGS+=(--topic "${FORUM_TROLL_TOPIC_ID}"); fi
+          node agent.mjs "${ARGS[@]}"
