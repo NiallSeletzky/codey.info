@@ -21,7 +21,6 @@
     "agents:forum-round": "npm --prefix engine run agents:forum-round",
     "agents:news": "npm --prefix engine run agents:news",
     "agents:tachos": "npm --prefix engine run agents:tachos",
-    "agents:elon": "npm --prefix engine run agents:elon",
     "harness": "npm --prefix engine run harness",
     "harness:json": "npm --prefix engine run harness:json"
   },

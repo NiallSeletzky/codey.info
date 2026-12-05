@@ -8,15 +8,21 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function decodeHtmlEntities(input) {
   return String(input || '')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;/g, "'")
     .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    .replace(/&#(\d+);/g, (_, n) => {
+      const cp = Number(n);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const cp = parseInt(h, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&');
 }
 
 export function stripHtml(input) {
@@ -39,6 +45,25 @@ export function isChallengeOrCaptchaPage(html) {
     /imunify360/i.test(sample) ||
     /cf-turnstile|g-recaptcha|h-captcha|verify you are human/i.test(sample)
   );
+}
+
+function extractBalancedDivInner(html, openTagRegex) {
+  const match = openTagRegex.exec(html);
+  if (!match) return null;
+  const startIdx = match.index + match[0].length;
+  const divTokenRe = /<\/?div\b[^>]*>/gi;
+  divTokenRe.lastIndex = startIdx;
+  let depth = 1;
+  let token;
+  while ((token = divTokenRe.exec(html)) !== null) {
+    if (/^<\/div/i.test(token[0])) {
+      depth -= 1;
+      if (depth === 0) return html.slice(startIdx, token.index);
+    } else if (!/\/>\s*$/.test(token[0])) {
+      depth += 1;
+    }
+  }
+  return html.slice(startIdx);
 }
 
 function extractHiddenInputs(htmlFragment) {
@@ -72,10 +97,10 @@ export function parseTopics(htmlDoc) {
   const topics = [];
   const seen = new Set();
   for (const m of String(htmlDoc || '').matchAll(
-    /<a[^>]*href=["']([^"']*viewtopic\.php\?[^"']*t=(\d+)[^"']*)["'][^>]*class=["']topictitle["'][^>]*>([\s\S]*?)<\/a>/gi
+    /<a[^>]*href=["']([^"']*viewtopic\.php\?[^"']*(?:[?&]|&amp;)t=(\d+)[^"']*)["'][^>]*class=["']topictitle["'][^>]*>([\s\S]*?)<\/a>/gi
   )) {
     const id = Number(m[2]);
-    if (!Number.isSafeInteger(id) || seen.has(id)) continue;
+    if (!Number.isSafeInteger(id) || id < 1 || seen.has(id)) continue;
     seen.add(id);
     topics.push({ id, title: stripHtml(m[3]), href: decodeHtmlEntities(m[1]) });
   }
@@ -83,24 +108,25 @@ export function parseTopics(htmlDoc) {
 }
 
 export function parseTopicPosts(htmlDoc) {
+  const src = String(htmlDoc || '');
   const titleMatch =
-    String(htmlDoc || '').match(/<h2[^>]*class=["'][^"']*topic-title[^"']*["'][^>]*>([\s\S]*?)<\/h2>/i) ||
-    String(htmlDoc || '').match(/<title>([\s\S]*?)<\/title>/i);
+    src.match(/<h2[^>]*class=["'][^"']*topic-title[^"']*["'][^>]*>([\s\S]*?)<\/h2>/i) ||
+    src.match(/<title>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? stripHtml(titleMatch[1]).replace(/\s*-\s*The Rusty Flagon.*$/i, '').trim() : 'Topic';
 
   const posts = [];
-  const postMatches = [...String(htmlDoc || '').matchAll(/<div\s+id=["']p(\d+)["'][^>]*class=["'][^"']*\bpost\b/gi)];
+  const postMatches = [...src.matchAll(/<div\s+id=["']p(\d+)["'][^>]*class=["'][^"']*\bpost\b/gi)];
   for (let i = 0; i < postMatches.length; i += 1) {
     const start = postMatches[i].index;
-    const end = i + 1 < postMatches.length ? postMatches[i + 1].index : htmlDoc.length;
-    const block = htmlDoc.slice(start, end);
+    const end = i + 1 < postMatches.length ? postMatches[i + 1].index : src.length;
+    const block = src.slice(start, end);
     const id = Number(postMatches[i][1]);
     const authorMatch = block.match(/class=["'][^"']*username(?:-coloured)?[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
-    const contentMatch = block.match(/<div\s+class=["']content["']>([\s\S]*?)<\/div>/i);
+    const contentInner = extractBalancedDivInner(block, /<div\b[^>]*class=["'][^"']*\bcontent\b[^"']*["'][^>]*>/i);
     posts.push({
       id,
       author: authorMatch ? stripHtml(authorMatch[1]) : 'Unknown',
-      body: contentMatch ? stripHtml(contentMatch[1]) : '',
+      body: contentInner !== null ? stripHtml(contentInner) : '',
     });
   }
   return { title, posts };
@@ -154,17 +180,28 @@ export class ForumClient {
   }
 
   #resolveUrl(rel) {
-    if (/^https?:\/\//i.test(rel)) return rel;
-    const clean = String(rel || '').replace(/^\.\//, '').replace(/^\/+/, '');
+    const raw = String(rel || '').trim();
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.startsWith('/')) {
+      return `${new URL(this.baseUrl).origin}${raw}`;
+    }
+    const clean = raw.replace(/^\.\//, '');
     return `${this.baseUrl}/${clean}`;
   }
 
   async #request(relOrUrl, { method = 'GET', formBody = null, referer = null } = {}) {
+    const baseOrigin = new URL(this.baseUrl).origin;
     let url = this.#resolveUrl(relOrUrl);
+    if (new URL(url).origin !== baseOrigin) {
+      throw new Error(`Blocked cross-origin forum request to ${new URL(url).origin}`);
+    }
     let currentMethod = method;
     let body = formBody ? new URLSearchParams(formBody).toString() : undefined;
 
     for (let hops = 0; hops < 5; hops += 1) {
+      if (new URL(url).origin !== baseOrigin) {
+        throw new Error(`Blocked cross-origin forum request to ${new URL(url).origin}`);
+      }
       const headers = {
         'User-Agent': 'RustyFlagon-JesterAI/1.0 (+https://codey.info)',
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
@@ -185,7 +222,7 @@ export class ForumClient {
 
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
         const nextUrl = new URL(res.headers.get('location'), url);
-        if (nextUrl.origin !== new URL(this.baseUrl).origin) {
+        if (nextUrl.origin !== baseOrigin) {
           throw new Error(`Blocked cross-origin redirect to ${nextUrl.origin}`);
         }
         url = nextUrl.toString();
@@ -258,8 +295,42 @@ export class ForumClient {
     if (page.blockedByChallenge) {
       return { ok: false, blockedByChallenge: true, title: '', posts: [] };
     }
-    const parsed = parseTopicPosts(page.html);
-    return { ok: page.ok, blockedByChallenge: false, ...parsed };
+    const firstParsed = parseTopicPosts(page.html);
+    let maxStart = 0;
+    for (const m of String(page.html || '').matchAll(
+      /href=["']([^"']*viewtopic\.php\?[^"']*(?:[?&]|&amp;)start=(\d+)[^"']*)["']/gi
+    )) {
+      const href = decodeHtmlEntities(m[1]);
+      const tMatch = href.match(/[?&]t=(\d+)/i);
+      if (tMatch && Number(tMatch[1]) !== Number(topicId)) continue;
+      const startVal = Number(m[2]);
+      if (Number.isSafeInteger(startVal) && startVal > maxStart) maxStart = startVal;
+    }
+    if (maxStart > 0) {
+      const lastPage = await this.#request(
+        `viewtopic.php?f=${Number(boardId)}&t=${Number(topicId)}&start=${maxStart}`
+      );
+      if (!lastPage.blockedByChallenge && lastPage.ok) {
+        const lastParsed = parseTopicPosts(lastPage.html);
+        if (lastParsed.posts.length > 0) {
+          const seenIds = new Set(firstParsed.posts.map((p) => p.id));
+          const merged = [...firstParsed.posts];
+          for (const p of lastParsed.posts) {
+            if (!seenIds.has(p.id)) {
+              seenIds.add(p.id);
+              merged.push(p);
+            }
+          }
+          return {
+            ok: true,
+            blockedByChallenge: false,
+            title: firstParsed.title || lastParsed.title,
+            posts: merged,
+          };
+        }
+      }
+    }
+    return { ok: page.ok, blockedByChallenge: false, ...firstParsed };
   }
 
   async replyToTopic({ boardId = 5, topicId, message }) {

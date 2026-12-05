@@ -197,6 +197,79 @@ export async function fetchElonXPosts({
   }
 }
 
+const MAX_FEED_BYTES = 1024 * 1024; // 1 MiB streaming cap per feed response
+
+function isSafeFeedUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim() || rawUrl.length > 512) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (
+    !host ||
+    !host.includes('.') ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return false;
+  }
+  if (host.includes(':')) return false; // Block IPv6 literals (::1, ::ffff:, ULA, link-local)
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const octets = ipv4.slice(1).map(Number);
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    const [a, b] = octets;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readBoundedFeedText(res, maxBytes = MAX_FEED_BYTES) {
+  if (!res?.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    return Buffer.byteLength(text, 'utf8') > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export async function fetchNewsDigest({
   sources = DEFAULT_FEED_SOURCES,
   extraFeedUrls = process.env.TAVERN_EXTRA_FEEDS || '',
@@ -217,13 +290,18 @@ export async function fetchNewsDigest({
 
     if (typeof extraFeedUrls === 'string' && extraFeedUrls.trim()) {
       for (const rawUrl of extraFeedUrls.split(',').map((s) => s.trim()).filter(Boolean)) {
-        if (/^https?:\/\//i.test(rawUrl)) {
+        if (!isSafeFeedUrl(rawUrl)) continue;
+        try {
+          const parsed = new URL(rawUrl);
           activeSources.push({
             id: `custom-${activeSources.length}`,
-            name: new URL(rawUrl).hostname,
+            name: parsed.hostname,
             kind: 'rss_atom',
-            url: rawUrl,
+            url: parsed.toString(),
+            isExtra: true,
           });
+        } catch {
+          // Skip malformed URLs cleanly.
         }
       }
     }
@@ -233,6 +311,7 @@ export async function fetchNewsDigest({
         try {
           const res = await fetchImpl(src.url, {
             signal: AbortSignal.timeout(timeoutMs),
+            redirect: src.isExtra ? 'error' : 'follow',
             headers: {
               'User-Agent': 'RustyFlagon-TavernNewsCurator/1.0',
               Accept: 'application/json, application/atom+xml, application/rss+xml, text/xml;q=0.9',
@@ -243,10 +322,10 @@ export async function fetchNewsDigest({
             return { source: src.name, ok: false, status: res.status, items: [] };
           }
           if (src.kind === 'hn_algolia') {
-            const json = await res.json();
+            const json = JSON.parse(await readBoundedFeedText(res));
             return { source: src.name, ok: true, status: res.status, items: parseHnAlgolia(json, src.name) };
           }
-          const xml = await res.text();
+          const xml = await readBoundedFeedText(res);
           return { source: src.name, ok: true, status: res.status, items: parseRssOrAtom(xml, src.name) };
         } catch (err) {
           return { source: src.name, ok: false, error: err.name || 'fetch_error', items: [] };

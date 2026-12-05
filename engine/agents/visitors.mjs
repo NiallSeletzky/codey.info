@@ -129,6 +129,9 @@ export function validateTavernUrl(rawUrl, allowedHosts = null) {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error(`Unsupported TAVERN_URL protocol: ${parsed.protocol}`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('TAVERN_URL must not contain embedded credentials');
+  }
   const envAllowed = String(process.env.TAVERN_ALLOWED_HOSTS || '')
     .split(',')
     .map((h) => h.trim().toLowerCase())
@@ -139,11 +142,15 @@ export function validateTavernUrl(rawUrl, allowedHosts = null) {
       ? envAllowed
       : DEFAULT_ALLOWED_HOSTS;
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!hostList.includes(hostname)) {
     throw new Error(
       `Refusing to send visitor credentials to disallowed host "${hostname}". Allowed hosts: ${hostList.join(', ')}`
     );
+  }
+  const isLoopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
+  if (!isLoopback && parsed.protocol !== 'https:') {
+    throw new Error(`Refusing plaintext HTTP for non-loopback host "${hostname}"; HTTPS is required.`);
   }
   return parsed.toString().replace(/\/+$/, '');
 }
@@ -163,7 +170,7 @@ function loadState(statePath) {
 function saveState(statePath, state) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   state.updatedAt = new Date().toISOString();
-  const tmp = `${statePath}.tmp`;
+  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, statePath);
 }

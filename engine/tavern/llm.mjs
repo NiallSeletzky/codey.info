@@ -679,7 +679,12 @@ function createAnthropicProvider({ apiKey, model, baseUrl, timeoutMs }) {
       await response.body?.cancel();
       throw new LlmProviderError('anthropic_http_error', response.status);
     }
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new LlmProviderError('anthropic_invalid_json', response.status);
+    }
     return Array.isArray(data.content)
       ? data.content
           .filter((block) => block.type === 'text')
@@ -740,7 +745,12 @@ function createOpenAiCompatibleProvider({ providerLabel, apiKey, model, baseUrl,
       await response.body?.cancel();
       throw new LlmProviderError('openai_compatible_http_error', response.status);
     }
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new LlmProviderError('openai_compatible_invalid_json', response.status);
+    }
     return data?.choices?.[0]?.message?.content ?? '';
   }
 
@@ -815,32 +825,34 @@ export function createLlmProvider(options = {}) {
       'openai-compatible': 'gpt-4o-mini',
     };
     const apiKey =
-      options.apiKey ||
-      env.TAVERN_LLM_API_KEY ||
-      (mode === 'xai' ? env.XAI_API_KEY : null) ||
-      (mode === 'openrouter' ? env.OPENROUTER_API_KEY : null) ||
-      env.OPENAI_API_KEY ||
-      (mode === 'ollama' ? '' : '');
+      mode === 'ollama'
+        ? options.apiKey || ''
+        : mode === 'xai'
+          ? options.apiKey || env.TAVERN_LLM_API_KEY || env.XAI_API_KEY || ''
+          : mode === 'openrouter'
+            ? options.apiKey || env.TAVERN_LLM_API_KEY || env.OPENROUTER_API_KEY || ''
+            : options.apiKey || env.TAVERN_LLM_API_KEY || env.OPENAI_API_KEY || '';
+    const model =
+      options.model ||
+      env.TAVERN_LLM_MODEL ||
+      (mode === 'ollama' ? env.OLLAMA_MODEL : mode === 'openai' || mode === 'openai-compatible' ? env.OPENAI_MODEL : null) ||
+      defaultModels[mode];
+    const baseUrl =
+      options.baseUrl ||
+      env.TAVERN_LLM_BASE_URL ||
+      (mode === 'ollama' && env.OLLAMA_URL ? `${env.OLLAMA_URL.replace(/\/+$/, '')}/v1` : null) ||
+      (mode === 'openai' || mode === 'openai-compatible' ? env.OPENAI_BASE_URL : null) ||
+      defaultUrls[mode];
     return createOpenAiCompatibleProvider({
       providerLabel: mode,
       apiKey,
-      model:
-        options.model ||
-        env.TAVERN_LLM_MODEL ||
-        env.OPENAI_MODEL ||
-        env.OLLAMA_MODEL ||
-        defaultModels[mode],
-      baseUrl:
-        options.baseUrl ||
-        env.TAVERN_LLM_BASE_URL ||
-        env.OPENAI_BASE_URL ||
-        (mode === 'ollama' && env.OLLAMA_URL ? `${env.OLLAMA_URL.replace(/\/+$/, '')}/v1` : null) ||
-        defaultUrls[mode],
+      model,
+      baseUrl,
       timeoutMs,
     });
   }
 
-  // mode === 'auto': pick first configured real provider, else fall back cleanly to mock.
+  // mode === 'auto': pick first configured real provider with matching (label, key, baseUrl, model).
   if (env.ANTHROPIC_API_KEY) {
     return createAnthropicProvider({
       apiKey: env.ANTHROPIC_API_KEY,
@@ -849,32 +861,39 @@ export function createLlmProvider(options = {}) {
       timeoutMs,
     });
   }
-  if (env.TAVERN_LLM_API_KEY || env.OPENAI_API_KEY || env.XAI_API_KEY || env.OPENROUTER_API_KEY) {
-    const inferredLabel = env.XAI_API_KEY
-      ? 'xai'
-      : env.OPENROUTER_API_KEY
-        ? 'openrouter'
-        : 'openai';
-    const inferredBase =
-      env.TAVERN_LLM_BASE_URL ||
-      env.OPENAI_BASE_URL ||
-      (inferredLabel === 'xai'
-        ? 'https://api.x.ai/v1'
-        : inferredLabel === 'openrouter'
-          ? 'https://openrouter.ai/api/v1'
-          : 'https://api.openai.com/v1');
+  if (env.TAVERN_LLM_API_KEY) {
     return createOpenAiCompatibleProvider({
-      providerLabel: inferredLabel,
-      apiKey:
-        env.TAVERN_LLM_API_KEY ||
-        env.OPENAI_API_KEY ||
-        env.XAI_API_KEY ||
-        env.OPENROUTER_API_KEY,
-      model:
-        env.TAVERN_LLM_MODEL ||
-        env.OPENAI_MODEL ||
-        (inferredLabel === 'xai' ? 'grok-3-mini' : 'gpt-4o-mini'),
-      baseUrl: inferredBase,
+      providerLabel: 'openai-compatible',
+      apiKey: env.TAVERN_LLM_API_KEY,
+      model: env.TAVERN_LLM_MODEL || env.OPENAI_MODEL || 'gpt-4o-mini',
+      baseUrl: env.TAVERN_LLM_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+      timeoutMs,
+    });
+  }
+  if (env.XAI_API_KEY) {
+    return createOpenAiCompatibleProvider({
+      providerLabel: 'xai',
+      apiKey: env.XAI_API_KEY,
+      model: env.TAVERN_LLM_MODEL || 'grok-3-mini',
+      baseUrl: env.TAVERN_LLM_BASE_URL || 'https://api.x.ai/v1',
+      timeoutMs,
+    });
+  }
+  if (env.OPENROUTER_API_KEY) {
+    return createOpenAiCompatibleProvider({
+      providerLabel: 'openrouter',
+      apiKey: env.OPENROUTER_API_KEY,
+      model: env.TAVERN_LLM_MODEL || 'openai/gpt-4o-mini',
+      baseUrl: env.TAVERN_LLM_BASE_URL || 'https://openrouter.ai/api/v1',
+      timeoutMs,
+    });
+  }
+  if (env.OPENAI_API_KEY) {
+    return createOpenAiCompatibleProvider({
+      providerLabel: 'openai',
+      apiKey: env.OPENAI_API_KEY,
+      model: env.TAVERN_LLM_MODEL || env.OPENAI_MODEL || 'gpt-4o-mini',
+      baseUrl: env.TAVERN_LLM_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
       timeoutMs,
     });
   }

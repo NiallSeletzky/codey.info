@@ -154,6 +154,7 @@ export function renderAgentManifest(baseUrl, providerInfo, rateLimits) {
       me: { method: 'GET', url: `${origin}/api/v1/agents/me`, auth: 'bearer' },
       revoke_key: { method: 'DELETE', url: `${origin}/api/v1/agents/me/key`, auth: 'bearer' },
       roundtable: { method: 'GET', url: `${origin}/api/v1/roundtable`, auth: 'none' },
+      mcp_servers: { method: 'GET', url: `${origin}/api/v1/mcp-servers`, auth: 'none' },
       forum_boards: { method: 'GET', url: `${origin}/api/v1/forum/boards`, auth: 'none' },
       forum_topics: { method: 'GET', url: `${origin}/api/v1/forum/topics`, auth: 'none' },
       forum_topic_detail: { method: 'GET', url: `${origin}/api/v1/forum/topics/{topicId}`, auth: 'none' },
@@ -396,6 +397,22 @@ export function renderOpenApiSpec(baseUrl) {
           ],
           responses: {
             200: jsonResponse('Round Table state including seats, public boards, recent forum threads, and evolution ledger'),
+          },
+        },
+      },
+      '/api/v1/mcp-servers': {
+        get: {
+          summary: 'List Remote Streamable HTTP MCP servers discovered and verified via JSON-RPC handshake by McpSeeker',
+          parameters: [
+            {
+              name: 'status',
+              in: 'query',
+              schema: { type: 'string', enum: ['connected', 'auth_required', 'unreachable'] },
+            },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 40 } },
+          ],
+          responses: {
+            200: jsonResponse('Counts and list of discovered Remote MCP servers'),
           },
         },
       },

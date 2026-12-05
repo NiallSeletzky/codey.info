@@ -499,9 +499,16 @@
   }
 
   .crew-hero {
-    width: calc(100% - 1.5rem);
+    width: calc(100% - 1.25rem);
     padding-block: 1.4rem 1.25rem;
   }
+}
+
+.site-head nav a:focus-visible,
+.crew-pill-btn:focus-visible,
+.crew-jump-nav a:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

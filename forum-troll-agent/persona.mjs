@@ -106,8 +106,14 @@ export function buildVeteranPrompts({
  */
 export function generateOfflineVeteranReply({ topic, posts = [] }) {
   const latest = posts[posts.length - 1];
-  const author = latest?.author || 'OP';
-  const rawBody = String(latest?.body || topic?.title || 'this thread').replace(/\s+/g, ' ').trim();
+  const author = String(latest?.author || 'OP')
+    .replace(/[\[\]"\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'OP';
+  const rawBody = String(latest?.body || topic?.title || 'this thread')
+    .replace(/\[(\/?[a-z]+(?:=[^\]]*)?)\]/gi, '($1)')
+    .replace(/\s+/g, ' ')
+    .trim();
   const snippet = rawBody.split(/\s+/).slice(0, 14).join(' ');
 
   if (/\b(mcp|protocol|server|api|endpoint|json)\b/i.test(`${topic?.title || ''} ${rawBody}`)) {

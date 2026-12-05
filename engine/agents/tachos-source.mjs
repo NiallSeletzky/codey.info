@@ -147,7 +147,8 @@ export function isSafeTachosUrl(rawUrl, { allowLocalhost = false } = {}) {
     return false;
   }
   if (parsed.username || parsed.password) return false;
-  const host = parsed.hostname.toLowerCase();
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = rawHost.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return false;
 
   if (allowLocalhost && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) {
@@ -196,11 +197,34 @@ function truncateText(text, maxLen = 280) {
 }
 
 async function readBoundedText(res, maxBytes = MAX_TACHOS_RESPONSE_BYTES) {
-  const text = await res.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-    return text.slice(0, maxBytes);
+  if (!res?.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      return text.slice(0, maxBytes);
+    }
+    return text;
   }
-  return text;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function safeSameOriginFetch(
@@ -281,13 +305,20 @@ async function safeSameOriginFetch(
   return { ok: false, status: 0, error: 'too_many_redirects', text: '', json: null, contentType: '' };
 }
 
+function matchesKeyword(hay, kw) {
+  if (kw.length <= 4 && /^[a-z0-9]+$/.test(kw)) {
+    return new RegExp(`\\b${kw}\\b`, 'i').test(hay);
+  }
+  return hay.includes(kw);
+}
+
 export function inferTachosWorkArea(text) {
   const hay = String(text || '').toLowerCase();
   let best = { id: '', score: 0 };
   for (const area of TACHOS_FIVE_WORKS) {
     let score = 0;
     for (const kw of area.keywords) {
-      if (hay.includes(kw)) {
+      if (matchesKeyword(hay, kw)) {
         score += kw.includes(' ') || kw.includes('/') ? 2 : 1;
       }
     }
@@ -313,7 +344,7 @@ export function isTachosQuestionOrMention(text, threadTitle = '') {
   for (const area of TACHOS_FIVE_WORKS) {
     let areaScore = 0;
     for (const kw of area.keywords) {
-      if (lower.includes(kw)) {
+      if (matchesKeyword(lower, kw)) {
         areaScore += kw.includes(' ') || kw.includes('/') ? 2 : 1;
       }
     }

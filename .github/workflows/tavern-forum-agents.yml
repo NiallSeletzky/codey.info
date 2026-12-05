@@ -55,9 +55,10 @@ jobs:
           X_SEARCH_QUERY: ${{ vars.X_SEARCH_QUERY }}
           X_ELON_QUERY: ${{ vars.X_ELON_QUERY }}
           TAVERN_EXTRA_FEEDS: ${{ vars.TAVERN_EXTRA_FEEDS }}
+          INPUT_AGENTS: ${{ inputs.agents }}
         run: |
-          if [ -n "${{ inputs.agents }}" ]; then
-            node engine/agents/phpbb-fleet.mjs --mode "${FORUM_MODE}" --agents "${{ inputs.agents }}"
+          if [ -n "${INPUT_AGENTS}" ]; then
+            node engine/agents/phpbb-fleet.mjs --mode "${FORUM_MODE}" --agents "${INPUT_AGENTS}"
           else
             node engine/agents/phpbb-fleet.mjs --mode "${FORUM_MODE}"
           fi

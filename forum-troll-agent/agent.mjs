@@ -12,6 +12,22 @@ import { DEFAULT_RUDENESS_DIAL, generateReply } from './persona.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const FORBIDDEN_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripInlineYamlComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
 function parseScalar(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return '';
@@ -32,10 +48,10 @@ export function parseSimpleYaml(yamlText) {
   const lines = String(yamlText || '')
     .split(/\r?\n/)
     .map((line) => {
-      // Strip comments outside quotes
-      const trimmed = line.trim();
+      const stripped = stripInlineYamlComment(line);
+      const trimmed = stripped.trim();
       if (!trimmed || trimmed.startsWith('#')) return null;
-      const indent = line.search(/\S/);
+      const indent = stripped.search(/\S/);
       return { indent, text: trimmed };
     })
     .filter(Boolean);
@@ -43,7 +59,7 @@ export function parseSimpleYaml(yamlText) {
   let idx = 0;
 
   function parseBlock(minIndent) {
-    if (idx >= lines.length) return {};
+    if (idx >= lines.length) return Object.create(null);
     const isList = lines[idx].text.startsWith('- ');
     if (isList) {
       const arr = [];
@@ -54,15 +70,16 @@ export function parseSimpleYaml(yamlText) {
 
         const colonIdx = rest.indexOf(':');
         if (colonIdx > 0 && !/^https?:\/\//i.test(rest)) {
-          const obj = {};
+          const obj = Object.create(null);
           const k = rest.slice(0, colonIdx).trim();
           const v = rest.slice(colonIdx + 1).trim();
-          if (v) {
-            obj[k] = parseScalar(v);
-          } else if (idx < lines.length && lines[idx].indent > itemIndent) {
-            obj[k] = parseBlock(lines[idx].indent);
-          } else {
-            obj[k] = null;
+          const val = v
+            ? parseScalar(v)
+            : idx < lines.length && lines[idx].indent > itemIndent
+              ? parseBlock(lines[idx].indent)
+              : null;
+          if (!FORBIDDEN_YAML_KEYS.has(k)) {
+            obj[k] = val;
           }
           // Parse sibling properties of the list-item object
           while (idx < lines.length && lines[idx].indent > itemIndent) {
@@ -73,12 +90,13 @@ export function parseSimpleYaml(yamlText) {
             const pk = lineText.slice(0, cIdx).trim();
             const pv = lineText.slice(cIdx + 1).trim();
             idx += 1;
-            if (pv) {
-              obj[pk] = parseScalar(pv);
-            } else if (idx < lines.length && lines[idx].indent > propIndent) {
-              obj[pk] = parseBlock(lines[idx].indent);
-            } else {
-              obj[pk] = [];
+            const pval = pv
+              ? parseScalar(pv)
+              : idx < lines.length && lines[idx].indent > propIndent
+                ? parseBlock(lines[idx].indent)
+                : [];
+            if (!FORBIDDEN_YAML_KEYS.has(pk)) {
+              obj[pk] = pval;
             }
           }
           arr.push(obj);
@@ -89,7 +107,7 @@ export function parseSimpleYaml(yamlText) {
       return arr;
     }
 
-    const map = {};
+    const map = Object.create(null);
     while (idx < lines.length && lines[idx].indent >= minIndent && !lines[idx].text.startsWith('- ')) {
       const lineIndent = lines[idx].indent;
       const lineText = lines[idx].text;
@@ -101,12 +119,13 @@ export function parseSimpleYaml(yamlText) {
       const key = lineText.slice(0, cIdx).trim();
       const val = lineText.slice(cIdx + 1).trim();
       idx += 1;
-      if (val) {
-        map[key] = parseScalar(val);
-      } else if (idx < lines.length && lines[idx].indent > lineIndent) {
-        map[key] = parseBlock(lines[idx].indent);
-      } else {
-        map[key] = null;
+      const parsedVal = val
+        ? parseScalar(val)
+        : idx < lines.length && lines[idx].indent > lineIndent
+          ? parseBlock(lines[idx].indent)
+          : null;
+      if (!FORBIDDEN_YAML_KEYS.has(key)) {
+        map[key] = parsedVal;
       }
     }
     return map;
@@ -139,9 +158,24 @@ function saveRunState(statePath, state) {
     recentTopicIds: Array.isArray(state.recentTopicIds) ? state.recentTopicIds.slice(-30) : [],
     updatedAt: new Date().toISOString(),
   };
-  const tmp = `${statePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(bounded, null, 2));
+  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(bounded, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, statePath);
+}
+
+function resolveConfinedPath(rawPath, fallbackRel, { allowAbsolute = false } = {}) {
+  const raw = String(rawPath || '').trim();
+  if (!raw) return path.resolve(__dirname, fallbackRel);
+  if (path.isAbsolute(raw)) {
+    if (allowAbsolute) return path.resolve(raw);
+    throw new Error(`Refusing absolute state/log path "${raw}" outside agent directory`);
+  }
+  const resolved = path.resolve(__dirname, raw);
+  const root = path.resolve(__dirname);
+  if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+    throw new Error(`Refusing path traversal "${raw}" outside agent directory`);
+  }
+  return resolved;
 }
 
 /**
@@ -168,9 +202,10 @@ export async function runForumTrollAgent({
   const posting = config.posting || {};
   const maxPostsPerRun = Math.min(Math.max(Number(posting.maxPostsPerRun) || 1, 1), 2);
   const minCooldownMinutes = Math.max(0, Number(posting.minCooldownMinutes) || 0);
-  const statePath = path.isAbsolute(String(posting.stateFile || ''))
-    ? String(posting.stateFile)
-    : path.join(__dirname, String(posting.stateFile || '.state/jester-state.json'));
+  const allowAbsolutePaths = Boolean(configOverride);
+  const statePath = resolveConfinedPath(posting.stateFile, '.state/jester-state.json', {
+    allowAbsolute: allowAbsolutePaths,
+  });
 
   const state = loadRunState(statePath);
   const now = Date.now();
@@ -197,9 +232,9 @@ export async function runForumTrollAgent({
   ).trim();
   const rudenessDial = env.FORUM_TROLL_RUDENESS ?? config.persona?.rudenessDial ?? DEFAULT_RUDENESS_DIAL;
   const auditLogPath = posting.auditLogFile
-    ? path.isAbsolute(String(posting.auditLogFile))
-      ? String(posting.auditLogFile)
-      : path.join(__dirname, String(posting.auditLogFile))
+    ? resolveConfinedPath(posting.auditLogFile, '.state/posts_log.jsonl', {
+        allowAbsolute: allowAbsolutePaths,
+      })
     : path.join(path.dirname(statePath), 'posts_log.jsonl');
 
   if (!dryRun && !password) {

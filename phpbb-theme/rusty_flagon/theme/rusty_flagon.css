@@ -322,7 +322,7 @@ ul.linklist > li > a:hover,
 }
 
 .breadcrumbs .crumb:before {
-	color: var(--edge);
+	color: var(--muted);
 }
 
 .breadcrumbs .crumb a {
@@ -603,7 +603,7 @@ li.row.unapproved {
 }
 
 .profile-rank {
-	color: var(--gold2);
+	color: var(--gold);
 	font-style: italic;
 }
 
@@ -1340,6 +1340,7 @@ dl.pmlist dt a {
 	.search-header {
 		margin-top: 8px;
 		width: 100%;
+		box-sizing: border-box;
 	}
 
 	.navbar {
@@ -1362,10 +1363,12 @@ dl.pmlist dt a {
 		margin-bottom: 8px;
 		padding-bottom: 8px;
 		width: 100%;
+		box-sizing: border-box;
 	}
 
 	.postbody {
 		width: 100%;
+		box-sizing: border-box;
 	}
 
 	blockquote {

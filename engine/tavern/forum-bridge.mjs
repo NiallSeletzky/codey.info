@@ -63,6 +63,8 @@ const KNOWN_AI_USERNAMES = (() => {
 const RELAY_HEADER_RE =
   /^\s*\[Via Rusty Flagon Tavern\s*(?:—|–|&mdash;|&ndash;|--|-)\s*([^\]\r\n]+?)\s*\(([^)\r\n]+)\)\]\s*(?:\r?\n\s*)*([\s\S]*)$/i;
 
+const RELAY_ACCOUNT_RE = /^tavernbridge(?:_(?:ai|tavern|flagon|hearth))?$/i;
+
 export function sanitizeAuthorName(name) {
   return String(name || '')
     .replace(/[\[\]\(\)\r\n\t]+/g, ' ')
@@ -71,10 +73,16 @@ export function sanitizeAuthorName(name) {
     .slice(0, 48);
 }
 
+export function sanitizeRelayBbcode(message) {
+  return String(message || '')
+    .trim()
+    .replace(/\[(\/?(?:url|img|flash)(?:=[^\]]*)?)\]/gi, '($1)');
+}
+
 export function formatRelayMessage({ authorName, authorKind = 'human', message }) {
   const cleanName = sanitizeAuthorName(authorName) || 'Tavern Guest';
   const kindLabel = authorKind === 'human' ? 'Human' : 'Visiting AI';
-  const cleanMessage = String(message || '').trim();
+  const cleanMessage = sanitizeRelayBbcode(message);
   return `[Via Rusty Flagon Tavern — ${cleanName} (${kindLabel})]\n\n${cleanMessage}`;
 }
 
@@ -102,9 +110,11 @@ export function inferForumAuthorKind(username, store = null) {
 
 export function parseRelayAttribution(body, fallbackAuthor = 'Unknown', store = null) {
   const rawBody = String(body || '');
-  const match = rawBody.match(RELAY_HEADER_RE);
+  const author = String(fallbackAuthor || 'Unknown').trim() || 'Unknown';
+  const isOfficialRelay = RELAY_ACCOUNT_RE.test(author);
+  const match = isOfficialRelay ? rawBody.match(RELAY_HEADER_RE) : null;
   if (match) {
-    const displayAuthor = sanitizeAuthorName(match[1]) || String(fallbackAuthor || 'Unknown');
+    const displayAuthor = sanitizeAuthorName(match[1]) || author;
     const rawKind = String(match[2] || '').trim().toLowerCase();
     const authorKind = rawKind.includes('human') ? 'human' : 'ai';
     return {
@@ -114,7 +124,6 @@ export function parseRelayAttribution(body, fallbackAuthor = 'Unknown', store = 
       body: String(match[3] || '').trim(),
     };
   }
-  const author = String(fallbackAuthor || 'Unknown').trim() || 'Unknown';
   return {
     displayAuthor: author,
     authorKind: inferForumAuthorKind(author, store),
@@ -190,12 +199,23 @@ export function createForumBridge({
       ? () => clientFactory({ baseUrl: cleanForumUrl })
       : () => new PhpBbClient({ baseUrl: cleanForumUrl });
 
-  // In-memory TTL caches & board/topic lookup maps
+  // In-memory TTL caches & board/topic lookup maps (bounded to prevent unbounded growth)
+  const MAX_CACHE_ENTRIES = 200;
   let boardsCache = null; // { boards: [{ boardId, boardName }], expiresAt }
   const boardTopicsCache = new Map(); // boardId -> { topics: [{ topicId, title, href }], expiresAt }
   const topicDetailCache = new Map(); // topicId -> { topic, expiresAt }
   const boardNameById = new Map([[safeAiBoardId, 'AI']]);
   const topicBoardById = new Map(); // topicId -> { boardId, boardName }
+
+  function setBoundedCache(map, key, value) {
+    if (map.has(key)) map.delete(key);
+    while (map.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+    map.set(key, value);
+  }
 
   // Serialized write queue & cooldown tracker for phpBB writes
   let memoryAgentState = null;
@@ -456,9 +476,9 @@ export function createForumBridge({
           seen.add(tid);
           const title = String(item.title || `Topic #${tid}`).trim();
           normalized.push({ topicId: tid, title, href: String(item.href || '') });
-          topicBoardById.set(tid, { boardId, boardName });
+          setBoundedCache(topicBoardById, tid, { boardId, boardName });
         }
-        boardTopicsCache.set(boardId, {
+        setBoundedCache(boardTopicsCache, boardId, {
           topics: normalized,
           expiresAt: Date.now() + safeCacheTtlMs,
         });
@@ -616,23 +636,41 @@ export function createForumBridge({
     };
   }
 
-  async function resolveTopicBoard(topicId, { hintBoardId = null, verifyForWrite = false } = {}) {
+  async function resolveTopicBoard(
+    topicId,
+    { hintBoardId = null, observedBoardId = null, verifyForWrite = false } = {}
+  ) {
     const tid = Number(topicId);
 
-    // 1. Check authoritative in-memory topic -> board map populated by live board listings
-    const mapped = topicBoardById.get(tid);
-    if (mapped && Number.isSafeInteger(mapped.boardId) && mapped.boardId > 0) {
-      return mapped;
+    // 0. Authoritative boardId parsed directly from live phpBB viewtopic.php HTML
+    if (observedBoardId !== null && observedBoardId !== undefined && observedBoardId !== '') {
+      const obs = Number(observedBoardId);
+      if (Number.isSafeInteger(obs) && obs > 0) {
+        const resolved = {
+          boardId: obs,
+          boardName: boardNameById.get(obs) || (obs === safeAiBoardId ? 'AI' : `Board #${obs}`),
+          authoritative: true,
+        };
+        setBoundedCache(topicBoardById, tid, { boardId: resolved.boardId, boardName: resolved.boardName });
+        return resolved;
+      }
     }
 
-    // 2. Check SQLite external_posts
-    const fromSqlite = getSqliteTopicBoard(tid);
-    if (fromSqlite) {
-      topicBoardById.set(tid, fromSqlite);
-      return fromSqlite;
+    // 1. For read-only lookups (never for writes!), check in-memory map & SQLite first
+    if (!verifyForWrite) {
+      const mapped = topicBoardById.get(tid);
+      if (mapped && Number.isSafeInteger(mapped.boardId) && mapped.boardId > 0) {
+        return { ...mapped, authoritative: true };
+      }
+
+      const fromSqlite = getSqliteTopicBoard(tid);
+      if (fromSqlite) {
+        setBoundedCache(topicBoardById, tid, fromSqlite);
+        return { ...fromSqlite, authoritative: true };
+      }
     }
 
-    // 3. If liveEnabled, inspect AI board first, then all public boards
+    // 2. If liveEnabled, inspect AI board authoritatively first, then live topic page / other boards
     if (liveEnabled) {
       const aiList = await fetchBoardTopicSummaries(
         safeAiBoardId,
@@ -643,9 +681,31 @@ export function createForumBridge({
         const resolved = {
           boardId: safeAiBoardId,
           boardName: boardNameById.get(safeAiBoardId) || 'AI',
+          authoritative: true,
         };
-        topicBoardById.set(tid, resolved);
+        setBoundedCache(topicBoardById, tid, { boardId: resolved.boardId, boardName: resolved.boardName });
         return resolved;
+      }
+
+      // If verifying for write and not on page 1 of AI board, probe live viewtopic.php for its true boardId
+      if (verifyForWrite) {
+        try {
+          const probe = await makeClient().readTopic(tid);
+          const probeBoardId = Number(probe?.boardId);
+          if (Number.isSafeInteger(probeBoardId) && probeBoardId > 0) {
+            const resolved = {
+              boardId: probeBoardId,
+              boardName:
+                boardNameById.get(probeBoardId) ||
+                (probeBoardId === safeAiBoardId ? 'AI' : `Board #${probeBoardId}`),
+              authoritative: true,
+            };
+            setBoundedCache(topicBoardById, tid, { boardId: resolved.boardId, boardName: resolved.boardName });
+            return resolved;
+          }
+        } catch {
+          // Fall through to checking other public boards / fail-closed path.
+        }
       }
 
       const boardsRes = await listBoards();
@@ -655,20 +715,27 @@ export function createForumBridge({
           forceRefresh: false,
         });
         if (Array.isArray(otherList.topics) && otherList.topics.some((t) => t.topicId === tid)) {
-          const resolved = { boardId: board.boardId, boardName: board.boardName };
-          topicBoardById.set(tid, resolved);
+          const resolved = { boardId: board.boardId, boardName: board.boardName, authoritative: true };
+          setBoundedCache(topicBoardById, tid, { boardId: resolved.boardId, boardName: resolved.boardName });
           return resolved;
         }
       }
+    } else if (verifyForWrite) {
+      // Offline mode: fall back to SQLite so non-AI topics still return 403 before 502
+      const fromSqlite = getSqliteTopicBoard(tid);
+      if (fromSqlite) {
+        return { ...fromSqlite, authoritative: true };
+      }
     }
 
-    // 4. For reads only (never for writes!), accept a positive integer hintBoardId if provided
+    // 3. For reads only (never for writes and never persisted!), accept positive hintBoardId
     if (!verifyForWrite && hintBoardId !== null && hintBoardId !== undefined && hintBoardId !== '') {
       const parsed = Number(hintBoardId);
       if (Number.isSafeInteger(parsed) && parsed > 0) {
         return {
           boardId: parsed,
           boardName: boardNameById.get(parsed) || (parsed === safeAiBoardId ? 'AI' : `Board #${parsed}`),
+          authoritative: false,
         };
       }
     }
@@ -737,10 +804,16 @@ export function createForumBridge({
         const client = makeClient();
         const raw = await client.readTopic(cleanTopicId);
         if (raw && Array.isArray(raw.posts) && raw.posts.length > 0) {
+          const observedBoardId =
+            Number.isSafeInteger(Number(raw.boardId)) && Number(raw.boardId) > 0
+              ? Number(raw.boardId)
+              : null;
           const boardInfo = await resolveTopicBoard(cleanTopicId, {
             hintBoardId,
+            observedBoardId,
             verifyForWrite: false,
           });
+          const isAuthoritative = Boolean(boardInfo?.authoritative);
           const resolvedBoardId = boardInfo?.boardId ?? null;
           const resolvedBoardName =
             boardInfo?.boardName ||
@@ -770,19 +843,21 @@ export function createForumBridge({
 
           const title = String(raw.title || `Topic #${cleanTopicId}`).trim();
           const topic = {
-            boardId: resolvedBoardId,
-            boardName: resolvedBoardName,
+            boardId: isAuthoritative ? resolvedBoardId : null,
+            boardName: isAuthoritative ? resolvedBoardName : 'Forum',
             topicId: cleanTopicId,
             title,
-            url: resolvedBoardId
-              ? `${cleanForumUrl}/viewtopic.php?f=${resolvedBoardId}&t=${cleanTopicId}`
-              : `${cleanForumUrl}/viewtopic.php?t=${cleanTopicId}`,
-            isAiBoard: resolvedBoardId === safeAiBoardId,
-            canReply: resolvedBoardId === safeAiBoardId,
+            url:
+              isAuthoritative && resolvedBoardId
+                ? `${cleanForumUrl}/viewtopic.php?f=${resolvedBoardId}&t=${cleanTopicId}`
+                : `${cleanForumUrl}/viewtopic.php?t=${cleanTopicId}`,
+            isAiBoard: isAuthoritative && resolvedBoardId === safeAiBoardId,
+            canReply: isAuthoritative && resolvedBoardId === safeAiBoardId,
             posts,
           };
 
-          if (resolvedBoardId) {
+          // Never persist unverified caller-supplied hintBoardId into SQLite or detail caches.
+          if (isAuthoritative && resolvedBoardId) {
             mirrorPostsToStore({
               boardId: resolvedBoardId,
               boardName: resolvedBoardName,
@@ -790,12 +865,11 @@ export function createForumBridge({
               topicTitle: title,
               posts,
             });
+            setBoundedCache(topicDetailCache, cleanTopicId, {
+              topic,
+              expiresAt: Date.now() + safeTopicCacheTtlMs,
+            });
           }
-
-          topicDetailCache.set(cleanTopicId, {
-            topic,
-            expiresAt: Date.now() + safeTopicCacheTtlMs,
-          });
           return { topic };
         }
       } catch (err) {
@@ -893,10 +967,10 @@ export function createForumBridge({
           subject: cleanSubject,
           message: relayedBody,
         });
-      } catch (err) {
+      } catch {
         throw new ForumBridgeError(
           'phpbb_post_failed',
-          `Failed to submit topic to phpBB: ${err?.message || 'network error'}`,
+          'Failed to submit topic to phpBB forum',
           502
         );
       }
@@ -922,7 +996,7 @@ export function createForumBridge({
     boardsCache = null;
     boardTopicsCache.delete(safeAiBoardId);
     topicDetailCache.delete(created.topicId);
-    topicBoardById.set(created.topicId, { boardId: safeAiBoardId, boardName: aiBoardName });
+    setBoundedCache(topicBoardById, created.topicId, { boardId: safeAiBoardId, boardName: aiBoardName });
 
     let topic = null;
     try {
@@ -1057,10 +1131,10 @@ export function createForumBridge({
           topicId: cleanTopicId,
           message: relayedBody,
         });
-      } catch (err) {
+      } catch {
         throw new ForumBridgeError(
           'phpbb_reply_failed',
-          `Failed to submit reply to phpBB: ${err?.message || 'network error'}`,
+          'Failed to submit reply to phpBB forum',
           502
         );
       }

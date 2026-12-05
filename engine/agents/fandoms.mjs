@@ -56,11 +56,18 @@ export function fanTierForScore(score) {
   return 'curious';
 }
 
+function matchesBeatKeyword(haystack, kw) {
+  if (kw.length <= 4 && /^[a-z0-9]+$/.test(kw)) {
+    return new RegExp(`\\b${kw}\\b`, 'i').test(haystack);
+  }
+  return haystack.includes(kw);
+}
+
 export function classifyNewsItem(item) {
   const haystack = `${item.title || ''} ${item.summary || ''} ${item.source || ''}`.toLowerCase();
   const beats = [];
   for (const [beat, keywords] of Object.entries(TOPIC_BEATS)) {
-    if (keywords.some((kw) => haystack.includes(kw))) {
+    if (keywords.some((kw) => matchesBeatKeyword(haystack, kw))) {
       beats.push(beat);
     }
   }
@@ -122,7 +129,7 @@ export function saveFandomState(statePath, state) {
     state.seenStoryIds = state.seenStoryIds.slice(-300);
   }
   state.updatedAt = new Date().toISOString();
-  const tmp = `${statePath}.tmp`;
+  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
   fs.renameSync(tmp, statePath);
 }

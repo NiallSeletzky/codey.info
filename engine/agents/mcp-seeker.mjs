@@ -83,7 +83,8 @@ export function isSafePublicMcpUrl(rawUrl, { allowLocalhost = false } = {}) {
   // Never allow embedded credentials in URLs
   if (parsed.username || parsed.password) return false;
 
-  const host = parsed.hostname.toLowerCase();
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = rawHost.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return false;
 
   if (allowLocalhost && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) {
@@ -241,11 +242,34 @@ export function parseMcpJsonOrSse(rawText, contentType = '') {
 }
 
 async function readBoundedText(res, maxBytes = MAX_MCP_RESPONSE_BYTES) {
-  const text = await res.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-    return text.slice(0, maxBytes);
+  if (!res?.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      return text.slice(0, maxBytes);
+    }
+    return text;
   }
-  return text;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function postMcpRpc(remoteUrl, payload, { sessionId = '', fetchImpl = fetch, timeoutMs = 8000 } = {}) {
@@ -458,7 +482,11 @@ export async function discoverMcpServers({
   limit = 25,
   fetchImpl = fetch,
   timeoutMs = 10_000,
+  allowLocalhost = false,
 } = {}) {
+  if (!isSafePublicMcpUrl(registryUrl, { allowLocalhost })) {
+    return { ok: false, error: 'unsafe_registry_url', registryUrl: String(registryUrl || ''), candidates: [] };
+  }
   const clampedLimit = Math.min(Math.max(Number(limit) || 25, 1), 100);
   const url = new URL(registryUrl);
   url.searchParams.set('limit', String(clampedLimit));
@@ -474,6 +502,7 @@ export async function discoverMcpServers({
 
   try {
     const res = await fetchImpl(url.toString(), {
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
         Accept: 'application/json',
@@ -484,7 +513,8 @@ export async function discoverMcpServers({
       await res.body?.cancel();
       return { ok: false, status: res.status, registryUrl: url.toString(), candidates: [] };
     }
-    const json = await res.json();
+    const rawText = await readBoundedText(res, MAX_MCP_RESPONSE_BYTES * 2);
+    const json = JSON.parse(rawText);
     const candidates = parseMcpRegistryResponse(json);
     return { ok: true, status: res.status, registryUrl: url.toString(), candidates };
   } catch (err) {
@@ -543,7 +573,7 @@ export async function runMcpSeekerCycle({
   store = null,
   registryUrl = process.env.MCP_SEEKER_REGISTRY_URL || DEFAULT_MCP_REGISTRY_URL,
   query = process.env.MCP_SEEKER_QUERY || '',
-  candidateUrls = [],
+  candidateUrls = process.env.MCP_SEEKER_URLS || '',
   maxProbes = Number(process.env.MCP_SEEKER_MAX_PROBES || 4),
   reprobeAfterMs = 24 * 3600_000,
   fetchImpl = fetch,
@@ -586,6 +616,7 @@ export async function runMcpSeekerCycle({
       limit: Math.max(20, cappedProbes * 5),
       fetchImpl,
       timeoutMs,
+      allowLocalhost,
     });
     registryOk = reg.ok;
     for (const c of reg.candidates) {
@@ -608,7 +639,7 @@ export async function runMcpSeekerCycle({
   for (const cand of discovered) {
     let host = '';
     try {
-      host = new URL(cand.remoteUrl).hostname.toLowerCase();
+      host = new URL(cand.remoteUrl).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
     } catch {
       host = '';
     }

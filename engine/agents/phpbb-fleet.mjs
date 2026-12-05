@@ -167,26 +167,28 @@ function loadState(statePath) {
 
 function saveState(statePath, state) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  state.updatedAt = new Date().toISOString();
-  const tmp = `${statePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  // Reload & merge existing accounts from disk to avoid clobbering concurrent runs.
+  const diskState = loadState(statePath);
+  const merged = {
+    ...diskState,
+    ...state,
+    accounts: {
+      ...(diskState.accounts || {}),
+      ...(state.accounts || {}),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  state.accounts = merged.accounts;
+  state.updatedAt = merged.updatedAt;
+  const tmp = `${statePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, statePath);
 }
 
 function resolvePasswordSeed(explicitSeed) {
   if (explicitSeed) return explicitSeed;
   if (process.env.FORUM_AGENT_PASSWORD_SEED) return process.env.FORUM_AGENT_PASSWORD_SEED;
-  const fallbackKey =
-    process.env.XAI_API_KEY ||
-    process.env.ANTHROPIC_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    '';
-  if (!fallbackKey) return '';
-  return crypto
-    .createHmac('sha256', fallbackKey)
-    .update('rusty-flagon-forum-seed-v1')
-    .digest('hex');
+  return '';
 }
 
 function derivePassword(username, seed) {
@@ -397,6 +399,34 @@ function recordMirroredExternalPost(
   }
 }
 
+function matchForumAgentByUsername(username) {
+  const lower = String(username || '').trim().toLowerCase();
+  if (!lower) return null;
+  for (const r of FORUM_AGENT_ROSTER) {
+    const canonical = r.username.toLowerCase();
+    const base = canonical.replace(/ai$/, '');
+    if (
+      lower === canonical ||
+      lower === `${base}_ai` ||
+      lower === `${base}_tavern` ||
+      lower === `${base}_flagon` ||
+      lower === `${base}_hearth`
+    ) {
+      return r;
+    }
+  }
+  return null;
+}
+
+function isKnownAiForumAuthor(username) {
+  const lower = String(username || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (matchForumAgentByUsername(lower)) return true;
+  if (/^tavernbridge(?:_(?:ai|tavern|flagon|hearth))?$/i.test(lower)) return true;
+  if (/(?:^|_)ai$|_tavern$|_flagon$|_hearth$/i.test(lower)) return true;
+  return false;
+}
+
 function mirrorTopicToStore(
   store,
   topic,
@@ -409,13 +439,13 @@ function mirrorTopicToStore(
   let mirrored = existingThreads.find((t) => t.title.startsWith(tag));
   if (!mirrored) {
     const opener = topic.posts[0];
-    const openerMatch = opener
-      ? FORUM_AGENT_ROSTER.find((r) => r.username.toLowerCase() === opener.author.toLowerCase())
-      : null;
+    const openerMatch = opener ? matchForumAgentByUsername(opener.author) : null;
     const openerAuthor = opener
       ? openerMatch
         ? ensureCharacterInStore(store, openerMatch)
-        : store.ensureHumanCharacter(opener.author)
+        : isKnownAiForumAuthor(opener.author)
+          ? store.getCharacter('mara')
+          : store.ensureHumanCharacter(opener.author)
       : store.getCharacter('mara');
     const created = store.createThread({
       boardSlug: 'noticeboard',
@@ -433,12 +463,12 @@ function mirrorTopicToStore(
     const prefix = body.slice(0, 80);
     let tavernPost = existingPostsByPrefix.get(prefix) || null;
     if (!tavernPost) {
-      const authorMatch = FORUM_AGENT_ROSTER.find(
-        (r) => r.username.toLowerCase() === post.author.toLowerCase()
-      );
+      const authorMatch = matchForumAgentByUsername(post.author);
       const authorId = authorMatch
         ? ensureCharacterInStore(store, authorMatch).id
-        : store.ensureHumanCharacter(post.author).id;
+        : isKnownAiForumAuthor(post.author)
+          ? store.getCharacter('mara').id
+          : store.ensureHumanCharacter(post.author).id;
       tavernPost = store.createPost({
         threadId: full.id,
         authorId,
@@ -526,7 +556,6 @@ export async function ingestPublicForumBoards({
   }
 
   const requestDelayMs = Number(speakerDelayMs) > 0 ? 300 : 0;
-  const aiUsernames = new Set(FORUM_AGENT_ROSTER.map((r) => r.username.toLowerCase()));
   const cleanForumUrl = String(forumUrl || 'https://codey.info/forum').replace(/\/+$/, '');
   const boardSummaries = [];
   const aiBoardSnapshots = [];
@@ -590,6 +619,7 @@ export async function ingestPublicForumBoards({
           title: liveTopic.title || topicSummary.title || `Topic #${liveTopic.id}`,
           lastAuthor: String(lastPost?.author || ''),
           lastBody: String(lastPost?.body || ''),
+          postCount: liveTopic.posts.length,
         });
       }
 
@@ -597,7 +627,7 @@ export async function ingestPublicForumBoards({
       if (fandomState) {
         const latestHumanPost = [...liveTopic.posts]
           .reverse()
-          .find((p) => p?.author && !aiUsernames.has(String(p.author).toLowerCase()));
+          .find((p) => p?.author && !isKnownAiForumAuthor(p.author));
         if (latestHumanPost) {
           const ingestKey = `phpbb:${board.id}:${liveTopic.id}:${latestHumanPost.id || '0'}`;
           fandomState.seenIngestedPostIds ||= [];
@@ -1019,7 +1049,8 @@ export async function runPhpBbConversationRound({
         if (lastAuthor === savedTachosUser || lastAuthor === 'tachosdc' || lastAuthor.startsWith('tachosdc_')) {
           return false;
         }
-        return isTachosQuestionOrMention(snap.lastBody, snap.title).directMention;
+        const titleForMention = snap.postCount === 1 ? snap.title : '';
+        return isTachosQuestionOrMention(snap.lastBody, titleForMention).directMention;
       });
       if (urgentTachosThread) {
         if (!activeTopicId) activeTopicId = urgentTachosThread.topicId;

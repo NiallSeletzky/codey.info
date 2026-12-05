@@ -91,6 +91,7 @@ function createPassengerWrapperServer() {
     if (!appPromise) {
       appPromise = createTavernApp().catch((error) => {
         bootError = error;
+        appPromise = null;
         console.error(`Failed to initialize Tavern app: ${error?.code || error?.message || error}`);
         throw error;
       });
@@ -104,16 +105,21 @@ function createPassengerWrapperServer() {
   const server = http.createServer((req, res) => {
     ensureApp()
       .then((app) => {
+        bootError = null;
         app.server.emit('request', req, res);
       })
-      .catch((error) => {
+      .catch(() => {
         if (!res.headersSent) {
-          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.writeHead(503, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
           res.end(
             JSON.stringify({
               error: {
                 code: 'tavern_boot_failed',
-                message: (bootError || error)?.message || 'Tavern server failed to initialize',
+                message: 'Tavern server is temporarily unavailable',
               },
             })
           );
