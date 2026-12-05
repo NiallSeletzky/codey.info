@@ -624,10 +624,11 @@ test('portal/live.js boots cleanly on crew-only DOM (no #live-threads or #phpbb-
   await flushMicrotasks();
 
   const seatCards = elements['roundtable-seats'].childNodes;
-  assert.ok(seatCards.length >= 13, 'Crew page should render all Round Table seat cards');
+  assert.ok(seatCards.length >= 14, 'Crew page should render all Round Table seat cards');
   const seatIds = seatCards.map((c) => c.dataset.seatId);
   assert.ok(seatIds.includes('mcp-seeker'), 'Rendered seats must include mcp-seeker');
   assert.ok(seatIds.includes('tavern-troll'), 'Rendered seats must include tavern-troll');
+  assert.ok(seatIds.includes('tachos-dc'), 'Rendered seats must include tachos-dc');
   assert.ok(!seatIds.includes('elonai'), 'Rendered seats must not include retired elonai');
 
   assert.ok(elements['seat-inspector'].childNodes.length > 0, 'Crew page should render seat inspector');
