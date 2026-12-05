@@ -20,7 +20,9 @@
     "agents:news": "node agents/phpbb-fleet.mjs --news-only",
     "agents:tachos": "node agents/phpbb-fleet.mjs --mode tachos",
     "agents:tachos-preview": "node agents/phpbb-fleet.mjs --tachos-preview",
-    "agents:elon": "node agents/phpbb-fleet.mjs --mode elon"
+    "agents:elon": "node agents/phpbb-fleet.mjs --mode elon",
+    "harness": "node harness/run.mjs",
+    "harness:json": "node harness/run.mjs --json"
   },
   "engines": {
     "node": ">=22"
