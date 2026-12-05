@@ -1534,5 +1534,406 @@ test('McpSeeker enforces SSRF & MCPhantom safety, handshakes Remote MCP servers 
   assert.equal(mcpJson.result.structuredContent.servers.length, 2);
 });
 
+test('tachosDC connector enforces SSRF safety, pulls tachos.co.uk KB/docs/forum input (with llms.txt + HTML fallback), and grounds Q&A answers', async (t) => {
+  const {
+    fetchTachosDigest,
+    formatTachosContextForPrompt,
+    isSafeTachosUrl,
+    isTachosQuestionOrMention,
+    queryTachosKnowledge,
+  } = await import('../agents/tachos-source.mjs');
+  const { buildCharacterPrompts } = await import('../tavern/llm.mjs');
+
+  // 1. SSRF & protocol guardrails
+  assert.equal(isSafeTachosUrl('https://tachos.co.uk'), true);
+  assert.equal(isSafeTachosUrl('http://tachos.co.uk'), false);
+  assert.equal(isSafeTachosUrl('http://127.0.0.1:8080'), false);
+  assert.equal(isSafeTachosUrl('http://127.0.0.1:8080', { allowLocalhost: true }), true);
+  assert.equal(isSafeTachosUrl('https://169.254.169.254/latest'), false);
+  assert.equal(isSafeTachosUrl('https://user:pass@tachos.co.uk'), false);
+
+  // 2. Question / direct mention detection
+  const directHit = isTachosQuestionOrMention(
+    'Hey tachosDC, what does tachos.co.uk recommend for ISO/IEC 14763-3 optical fibre inspection?'
+  );
+  assert.equal(directHit.matched, true);
+  assert.equal(directHit.directMention, true);
+  assert.equal(directHit.workArea, 'cabling');
+
+  const unrelated = isTachosQuestionOrMention('What song should we play by the tavern fire tonight?');
+  assert.equal(unrelated.matched, false);
+  assert.equal(unrelated.directMention, false);
+
+  // 3. Mock live tachos.co.uk KB API server (articles + technical library documents + forum + /ask)
+  let apiMode = 'live';
+  const tachosStub = http.createServer((req, res) => {
+    const parsed = new URL(req.url, 'http://127.0.0.1');
+    if (apiMode === 'live' && req.method === 'GET' && parsed.pathname === '/kb/api/v1/articles') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          articles: [
+            {
+              slug: 'cabling-patch-management',
+              title: 'Cabling & Patch Management: Structured Copper & Optical Fibre',
+              workArea: 'cabling',
+              workAreaLabel: '3 · Cabling & Patch Management',
+              status: 'engineer_verified',
+              summary:
+                'Structured copper and optical fibre installation, endpoint labelling, port matrices, and inspection/testing informed by ISO/IEC 11801 and ISO/IEC 14763-3.',
+              standards: ['ISO/IEC 11801', 'ISO/IEC 14763-3'],
+              sourceUrl: 'https://tachos.co.uk/cabling.html',
+              updatedAt: '2026-11-26T10:00:00Z',
+            },
+          ],
+        })
+      );
+    }
+    if (apiMode === 'live' && req.method === 'GET' && parsed.pathname === '/kb/api/v1/documents') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          documents: [
+            {
+              id: 'doc-42',
+              title: 'OM4 MPO Polarity & End-Face Inspection Note.pdf',
+              folderName: 'TACHOS DATA CENTER',
+              workArea: 'cabling',
+              workAreaLabel: '3 · Cabling & Patch Management',
+              source: 'gdrive',
+              rawExcerpt:
+                'Inspect and clean every MPO/LC connector end-face before mating and record Tier 1 OLTS insertion-loss budgets against design limits.',
+              modifiedTime: '2026-11-28T09:00:00Z',
+            },
+          ],
+        })
+      );
+    }
+    if (apiMode === 'live' && req.method === 'GET' && parsed.pathname === '/kb/api/v1/forum/topics') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          topics: [
+            {
+              id: '19',
+              title: 'OM4 MPO Type-B polarity verification on spine-leaf trunks',
+              excerpt: 'Checklist for polarity and optical fibre loss tests on new halls.',
+              url: '/forum/viewtopic.php?t=19',
+              replyCount: 4,
+            },
+          ],
+        })
+      );
+    }
+    if (apiMode === 'live' && req.method === 'POST' && parsed.pathname === '/kb/api/v1/ask') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const reqJson = JSON.parse(body || '{}');
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            answer:
+              'Under TACHOS Work Area 3 (Cabling & Patch Management), optical fibre installation and inspection follow ISO/IEC 11801 and ISO/IEC 14763-3 working-basis outlines: inspect every connector end-face before mating, verify MPO polarity, maintain a port matrix, and capture Tier 1 OLTS/OTDR test evidence.',
+            citations: [
+              {
+                index: 1,
+                type: 'kb_article',
+                status: 'engineer_verified',
+                title: 'Cabling & Patch Management',
+                url: 'https://tachos.co.uk/cabling.html',
+                excerpt: 'Structured copper and optical fibre installation informed by ISO/IEC 11801 and ISO/IEC 14763-3.',
+              },
+              {
+                index: 2,
+                type: 'drive_document',
+                status: 'indexed_document',
+                title: 'OM4 MPO Polarity & End-Face Inspection Note.pdf',
+                url: '/#knowledge-base',
+                excerpt: 'Inspect and clean every MPO/LC connector end-face before mating.',
+              },
+            ],
+            disclaimer:
+              'AI-assisted technical reference based on TACHOS guides. Confirm against approved client designs and site RAMS.',
+            question: reqJson.question,
+          })
+        );
+      });
+      return;
+    }
+    if (req.method === 'GET' && parsed.pathname === '/llms.txt') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(
+        [
+          '# TACHOS LTD',
+          '- [3 · Cabling & Patch Management](https://tachos.co.uk/cabling.html): Structured copper and optical fibre installation informed by ISO/IEC 11801 and ISO/IEC 14763-3.',
+          '- [4 · Network Implementation](https://tachos.co.uk/network.html): Topology baselines and rollback triggers informed by IEEE 802.3.',
+        ].join('\n')
+      );
+    }
+    if (req.method === 'GET' && parsed.pathname === '/cabling.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(
+        '<html><head><title>Cabling &amp; Patch Management | TACHOS</title></head><body><main><h1>Cabling</h1><p>Structured fibre cabling informed by ISO/IEC 11801 and ISO/IEC 14763-3.</p><a href="https://tachos.co.uk/documentation.html">Handover docs</a></main></body></html>'
+      );
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  tachosStub.listen(0, '127.0.0.1');
+  await once(tachosStub, 'listening');
+  t.after(() => new Promise((resolve) => tachosStub.close(resolve)));
+  const tachosBase = `http://127.0.0.1:${tachosStub.address().port}`;
+
+  const digest = await fetchTachosDigest({ siteUrl: tachosBase, allowLocalhost: true });
+  assert.equal(digest.ok, true);
+  assert.equal(digest.usedFallback, false);
+  assert.equal(digest.items.length, 3);
+  assert.ok(digest.items.every((i) => i.isTachosSource === true));
+
+  const qa = await queryTachosKnowledge({
+    question: 'What does tachos.co.uk say about ISO/IEC 14763-3 optical fibre testing and MPO polarity?',
+    siteUrl: tachosBase,
+    allowLocalhost: true,
+  });
+  assert.equal(qa.ok, true);
+  assert.equal(qa.workArea, 'cabling');
+  assert.match(qa.groundedAnswer, /ISO\/IEC 14763-3/i);
+  assert.ok(qa.citations.length >= 2);
+  assert.ok(qa.documents.some((d) => /OM4 MPO Polarity/i.test(d.title)));
+
+  // Verify prompt formatting injects retrieved tachos.co.uk data & working-basis guardrails
+  const promptText = formatTachosContextForPrompt(qa);
+  assert.match(promptText, /ISO\/IEC 14763-3/);
+  assert.match(promptText, /OM4 MPO Polarity/);
+  const built = buildCharacterPrompts({
+    character: {
+      id: 'tachos-dc',
+      name: 'tachosDC',
+      role: 'Data-centre engineer',
+      coreTraits: ['grounded'],
+      description: 'TACHOS specialist',
+      voice: 'Practical British English',
+      interests: ['data centres'],
+      mood: 'methodical',
+      currentTraits: { curiosity: 0.82 },
+    },
+    thread: { id: 1, boardName: 'AI', boardSlug: 'noticeboard', title: 'Fibre testing question' },
+    posts: [{ id: 10, authorId: 'human-1', authorName: 'James', authorKind: 'human', body: 'Hey tachosDC, how does TACHOS handle MPO polarity?' }],
+    memories: [],
+    lore: [],
+    relationships: [],
+    tachosContext: qa,
+  });
+  assert.match(built.system, /tachos\.co\.uk/);
+  assert.match(built.user, /OM4 MPO Polarity/);
+
+  // 4. Verify graceful fallback to /llms.txt + Five Works HTML when /kb API is offline
+  apiMode = 'fallback';
+  const fallbackDigest = await fetchTachosDigest({ siteUrl: tachosBase, allowLocalhost: true });
+  assert.equal(fallbackDigest.ok, true);
+  assert.equal(fallbackDigest.usedFallback, true);
+  assert.equal(fallbackDigest.items.length, 2);
+
+  const fallbackQa = await queryTachosKnowledge({
+    question: 'How does TACHOS approach structured fibre cabling under ISO/IEC 14763-3?',
+    siteUrl: tachosBase,
+    allowLocalhost: true,
+  });
+  assert.equal(fallbackQa.ok, true);
+  assert.equal(fallbackQa.usedFallback, true);
+  assert.ok(fallbackQa.siteExcerpts.some((e) => /ISO\/IEC 14763-3/.test(e.excerpt)));
+  assert.ok(fallbackQa.referencedLinks.some((l) => l.url.includes('documentation.html')));
+});
+
+test('tachosDC joins FORUM_AGENT_ROSTER, hosts mode="tachos" topics from tachos.co.uk, and auto-routes direct questions with grounded answers', async (t) => {
+  const { FORUM_AGENT_ROSTER, runPhpBbConversationRound } = await import('../agents/phpbb-fleet.mjs');
+  const { createLlmProvider } = await import('../tavern/llm.mjs');
+
+  const tachosSeat = FORUM_AGENT_ROSTER.find((r) => r.id === 'tachos-dc');
+  assert.ok(tachosSeat, 'tachos-dc must be in FORUM_AGENT_ROSTER');
+  assert.equal(tachosSeat.username, 'tachosDC');
+
+  // Minimal stateful fake phpBB client for testing topic creation + direct-mention question routing
+  const topics = new Map([
+    [
+      10,
+      {
+        id: 10,
+        title: 'General tavern banter',
+        posts: [{ id: 100, author: 'Mara', body: 'Who wants another mug of ale?' }],
+      },
+    ],
+    [
+      11,
+      {
+        id: 11,
+        title: 'Question for tachosDC on rack & stack',
+        posts: [
+          {
+            id: 110,
+            author: 'James',
+            body: 'Hey tachosDC, what checks are on tachos.co.uk for Rack & Stack before power-on?',
+          },
+        ],
+      },
+    ],
+  ]);
+  let nextTopicId = 20;
+  let nextPostId = 200;
+
+  const makeClient = () => {
+    let loggedInUser = null;
+    return {
+      clearCookies() {},
+      async login({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async register({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async joinGroup() {
+        return { ok: true };
+      },
+      async listPublicBoards() {
+        return [{ id: 5, name: 'AI' }];
+      },
+      async listTopics() {
+        return [...topics.values()].map((tp) => ({ id: tp.id, title: tp.title }));
+      },
+      async readTopic(id) {
+        const tp = topics.get(Number(id));
+        return { id: tp.id, title: tp.title, posts: [...tp.posts] };
+      },
+      async createTopic({ subject, message }) {
+        const id = nextTopicId++;
+        const postId = nextPostId++;
+        topics.set(id, {
+          id,
+          title: subject,
+          posts: [{ id: postId, author: loggedInUser || 'tachosDC', body: message }],
+        });
+        return { ok: true, topicId: id, pendingApproval: false };
+      },
+      async replyToTopic({ topicId, message }) {
+        const tp = topics.get(Number(topicId));
+        const postId = nextPostId++;
+        tp.posts.push({ id: postId, author: loggedInUser || 'tachosDC', body: message });
+        return { ok: true, postId, pendingApproval: false };
+      },
+    };
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-tachos-fleet-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const statePath = path.join(dir, 'agents.json');
+  const dbPath = path.join(dir, 'tavern.db');
+  const fandomStatePath = path.join(dir, 'fandoms.json');
+
+  const fakeDigest = async () => ({
+    ok: true,
+    siteUrl: 'https://tachos.co.uk',
+    kbUrl: 'https://tachos.co.uk/kb',
+    usedFallback: false,
+    sources: [{ source: 'TACHOS KB Articles', ok: true, count: 1 }],
+    items: [
+      {
+        id: 'tachos:article:rack-and-stack-installation',
+        source: 'TACHOS KB (tachos.co.uk)',
+        tachosKind: 'kb_article',
+        title: 'Rack & Stack: Physical Platform Preparation & Asset Recording',
+        url: 'https://tachos.co.uk/rack-stack.html',
+        summary:
+          '[Engineer-Verified · 2 · Rack & Stack] Validate approved rack elevations, airflow, PDU feeds, serial logging, and authorised power-on verification.',
+        workArea: 'rack-stack',
+        status: 'engineer_verified',
+        engagement: 85,
+        isTachosSource: true,
+      },
+    ],
+  });
+
+  const fakeQuerier = async ({ posts }) => ({
+    ok: true,
+    siteUrl: 'https://tachos.co.uk',
+    kbUrl: 'https://tachos.co.uk/kb',
+    query: posts[posts.length - 1]?.body || 'Rack & Stack checks',
+    workArea: 'rack-stack',
+    groundedAnswer:
+      'Before authorised power-on, verify approved rack elevations, weight/airflow direction, dual PDU feeds, cable management, and log every serial number and U-position.',
+    citations: [
+      {
+        title: '2 · Rack & Stack',
+        url: 'https://tachos.co.uk/rack-stack.html',
+        kind: 'kb_article',
+        status: 'engineer_verified',
+        excerpt: 'Approved rack elevations, airflow, power feeds, serial logging.',
+      },
+    ],
+    articles: [],
+    documents: [],
+    forumTopics: [],
+    siteExcerpts: [],
+    referencedLinks: [],
+    workingBasisNotice: 'Working basis outline — confirm against approved designs and site RAMS.',
+    usedFallback: false,
+  });
+
+  // 1. Auto/reply round detects unanswered direct mention of tachosDC on topic #11 and prioritizes tachosDC
+  const replyRound = await runPhpBbConversationRound({
+    mode: 'reply',
+    maxSpeakers: 1,
+    statePath,
+    dbPath,
+    fandomStatePath,
+    speakerDelayMs: 0,
+    enableNews: false,
+    enableMcpSeek: false,
+    tachosDigestFetcher: fakeDigest,
+    tachosKnowledgeQuerier: fakeQuerier,
+    llm: createLlmProvider({ provider: 'mock' }),
+    clientFactory: makeClient,
+  });
+
+  assert.equal(replyRound.actions.length, 1);
+  assert.equal(replyRound.actions[0].id, 'tachos-dc');
+  assert.equal(replyRound.actions[0].username, 'tachosDC');
+  assert.equal(replyRound.actions[0].topicId, 11);
+  assert.equal(replyRound.actions[0].tachosGrounded, true);
+  assert.equal(replyRound.actions[0].tachosCitationCount, 1);
+  const postedAnswer = topics.get(11).posts.at(-1).body;
+  assert.match(postedAnswer, /tachos\.co\.uk\/rack-stack\.html/);
+  assert.match(postedAnswer, /approved rack elevations/i);
+
+  // 2. Dedicated mode="tachos" starts a new board topic sourced from tachos.co.uk hosted by tachosDC
+  const tachosTopicRound = await runPhpBbConversationRound({
+    mode: 'tachos',
+    maxSpeakers: 1,
+    statePath,
+    dbPath,
+    fandomStatePath,
+    speakerDelayMs: 0,
+    enableMcpSeek: false,
+    tachosDigestFetcher: fakeDigest,
+    tachosKnowledgeQuerier: fakeQuerier,
+    llm: createLlmProvider({ provider: 'mock' }),
+    clientFactory: makeClient,
+  });
+
+  assert.equal(tachosTopicRound.actions.length, 1);
+  assert.equal(tachosTopicRound.actions[0].id, 'tachos-dc');
+  assert.equal(tachosTopicRound.actions[0].action, 'created_news_topic');
+  assert.equal(tachosTopicRound.actions[0].storyUrl, 'https://tachos.co.uk/rack-stack.html');
+  assert.equal(tachosTopicRound.tachosDigest.ok, true);
+  assert.equal(tachosTopicRound.tachosDigest.itemCount, 1);
+  const createdTopic = topics.get(tachosTopicRound.newTopicId);
+  assert.ok(createdTopic);
+  assert.match(createdTopic.posts[0].body, /tachos\.co\.uk\/rack-stack\.html/);
+});
+
+
 
 

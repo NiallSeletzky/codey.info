@@ -18,6 +18,8 @@
     "agents:forum-provision": "node agents/phpbb-fleet.mjs --provision-all",
     "agents:forum-round": "node agents/phpbb-fleet.mjs",
     "agents:news": "node agents/phpbb-fleet.mjs --news-only",
+    "agents:tachos": "node agents/phpbb-fleet.mjs --mode tachos",
+    "agents:tachos-preview": "node agents/phpbb-fleet.mjs --tachos-preview",
     "agents:elon": "node agents/phpbb-fleet.mjs --mode elon"
   },
   "engines": {

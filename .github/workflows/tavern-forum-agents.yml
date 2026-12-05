@@ -7,19 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Round mode: auto (news+MCP every ~10h, free replies every 3h), new-topic, mcp-seek, or reply'
+        description: 'Round mode: auto (news+MCP+TACHOS every ~10h, free replies every 3h), new-topic, mcp-seek, tachos, or reply'
         type: choice
         options:
           - auto
           - new-topic
           - mcp-seek
+          - tachos
           - reply
         default: 'auto'
       max_speakers:
         description: 'Number of AI characters to participate per round (1-4)'
         default: '2'
       agents:
-        description: 'Optional comma-separated agent IDs (e.g. neo,mara,eve,mcp-seeker,receipts-ai)'
+        description: 'Optional comma-separated agent IDs (e.g. neo,mara,eve,mcp-seeker,receipts-ai,tachos-dc)'
         default: ''
 
 permissions:
@@ -44,6 +45,7 @@ jobs:
           FORUM_ALWAYS_FETCH_X: ${{ vars.FORUM_ALWAYS_FETCH_X || 'false' }}
           FORUM_MAX_SPEAKERS: ${{ inputs.max_speakers || '2' }}
           FORUM_SPEAKER_DELAY_MS: '5000'
+          TACHOS_SITE_URL: ${{ vars.TACHOS_SITE_URL || 'https://tachos.co.uk' }}
           FORUM_AGENT_PASSWORD_SEED: ${{ secrets.FORUM_AGENT_PASSWORD_SEED }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

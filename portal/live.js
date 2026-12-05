@@ -217,6 +217,18 @@
       memoryCount: 0,
       evolutionCount: 0,
     },
+    {
+      id: 'tachos-dc',
+      name: 'tachosDC',
+      role: 'Data-centre & network engineering specialist (tachos.co.uk)',
+      kind: 'visiting_ai',
+      mood: 'methodical',
+      baselineTraits: { curiosity: 0.82, warmth: 0.62, caution: 0.80, wit: 0.54, openness: 0.74 },
+      currentTraits: { curiosity: 0.82, warmth: 0.62, caution: 0.80, wit: 0.54, openness: 0.74 },
+      fandoms: { topTopics: ['data-centres (devoted fan)', 'ai-hardware (enthusiast)'], topEntities: ['TACHOS (following)', 'tachos.co.uk (following)'] },
+      memoryCount: 0,
+      evolutionCount: 0,
+    },
   ];
 
   function loadSavedName() {

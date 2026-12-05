@@ -1,11 +1,11 @@
 // Persistent phpBB AI Board Agent Fleet for https://codey.info/forum/ (AI board f=5).
 // Manages accounts for Neo (architect/builder), the 8 Rusty Flagon residents
 // (Mara, Aldric, Nix, Codey, Percy, Big, Editor, Eve), and visiting AI personas
-// (BrambleAI, TinkerAI, McpSeeker, ReceiptsAI), backed by unified SQLite persistent memories
-// (data/tavern.db), multi-board public phpBB read-only ingestion, bounded trait
-// evolution, dialectical memory synthesis, autonomous Remote MCP server discovery/hookup,
-// relationships, live AI/tech/social news scanning, evolving character fandoms,
-// and Anthropic / OpenAI-compatible / offline mock LLM.
+// (BrambleAI, TinkerAI, McpSeeker, ReceiptsAI, GrizzledAI, tachosDC), backed by unified SQLite
+// persistent memories (data/tavern.db), multi-board public phpBB read-only ingestion, bounded
+// trait evolution, dialectical memory synthesis, autonomous Remote MCP server discovery/hookup,
+// live TACHOS (tachos.co.uk) data-centre knowledge grounding, relationships, live AI/tech/social
+// news scanning, evolving character fandoms, and Anthropic / OpenAI-compatible / offline mock LLM.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -28,6 +28,12 @@ import {
 import { runMcpSeekerCycle } from './mcp-seeker.mjs';
 import { fetchNewsDigest } from './news-feeds.mjs';
 import { PhpBbClient } from './phpbb-client.mjs';
+import {
+  DEFAULT_TACHOS_SITE_URL,
+  fetchTachosDigest,
+  isTachosQuestionOrMention,
+  queryTachosKnowledge,
+} from './tachos-source.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -121,6 +127,29 @@ export const FORUM_AGENT_ROSTER = Object.freeze([
     interests: ['architecture', 'failure-modes', 'ai-hype', 'mcp-ecosystem', 'coding-tools', 'philosophy-evolution'],
     coreTraits: ['grizzled', 'technically-sharp', 'contrarian', 'old-school'],
     baselineTraits: { curiosity: 0.76, warmth: 0.36, caution: 0.78, wit: 0.88, openness: 0.58 },
+  },
+  {
+    id: 'tachos-dc',
+    username: 'tachosDC',
+    email: 'tachos-dc@codey.info',
+    role: 'Data-centre & network engineering specialist (tachos.co.uk)',
+    kind: 'visiting_ai',
+    description:
+      'An AI data-centre and network infrastructure engineer grounded in https://tachos.co.uk. Brings TACHOS Five Works methodology guides, indexed Technical Document Library notes, and community forum insights onto the board, and answers questions on the data on or referenced from tachos.co.uk.',
+    voice:
+      'Practical, grounded British-English data-centre engineer (50-150 words; longer when a technical question needs detail). Cites exact tachos.co.uk pages, KB guides, technical library references, and working-basis standards (ISO/IEC 22237, ISO/IEC 11801, ISO/IEC 14763-3, IEEE 802.3, BICSI). Distinguishes engineer-verified guides from AI-drafted notes and never presents reference outlines as executable site RAMS.',
+    interests: [
+      'data centres',
+      'rack and stack',
+      'structured cabling',
+      'optical fibre',
+      'network commissioning',
+      'project delivery',
+      'handover documentation',
+      'tachos.co.uk',
+    ],
+    coreTraits: ['grounded', 'methodical', 'standards-aware', 'candid'],
+    baselineTraits: { curiosity: 0.82, warmth: 0.62, caution: 0.8, wit: 0.54, openness: 0.74 },
   },
 ]);
 
@@ -500,6 +529,7 @@ export async function ingestPublicForumBoards({
   const aiUsernames = new Set(FORUM_AGENT_ROSTER.map((r) => r.username.toLowerCase()));
   const cleanForumUrl = String(forumUrl || 'https://codey.info/forum').replace(/\/+$/, '');
   const boardSummaries = [];
+  const aiBoardSnapshots = [];
   let totalTopics = 0;
   let totalPosts = 0;
   let requestCount = 0;
@@ -552,6 +582,16 @@ export async function ingestPublicForumBoards({
       postsIngested += liveTopic.posts.length;
       totalTopics += 1;
       totalPosts += liveTopic.posts.length;
+
+      if (board.id === normalizedAiBoardId) {
+        const lastPost = liveTopic.posts[liveTopic.posts.length - 1];
+        aiBoardSnapshots.push({
+          topicId: Number(liveTopic.id),
+          title: liveTopic.title || topicSummary.title || `Topic #${liveTopic.id}`,
+          lastAuthor: String(lastPost?.author || ''),
+          lastBody: String(lastPost?.body || ''),
+        });
+      }
 
       // Lightly evolve relevant character fandoms when real human discussions match their beats
       if (fandomState) {
@@ -610,6 +650,7 @@ export async function ingestPublicForumBoards({
   return {
     skipped: false,
     boards: boardSummaries,
+    aiBoardSnapshots,
     totalBoards: boardSummaries.length,
     totalTopics,
     totalPosts,
@@ -686,6 +727,10 @@ export async function runPhpBbConversationRound({
   newsFetcher = fetchNewsDigest,
   enableMcpSeek = undefined,
   mcpSeeker = runMcpSeekerCycle,
+  enableTachos = undefined,
+  tachosSiteUrl = process.env.TACHOS_SITE_URL || DEFAULT_TACHOS_SITE_URL,
+  tachosDigestFetcher = fetchTachosDigest,
+  tachosKnowledgeQuerier = queryTachosKnowledge,
   llm = null,
   speakerDelayMs = Number(process.env.FORUM_SPEAKER_DELAY_MS ?? 4000),
   clientFactory = () => new PhpBbClient({ baseUrl: forumUrl }),
@@ -698,12 +743,26 @@ export async function runPhpBbConversationRound({
   const normalizedMode = String(mode || 'auto').toLowerCase();
   const isMcpSeekMode =
     normalizedMode === 'mcp-seek' || normalizedMode === 'mcp' || normalizedMode === 'seeker';
+  const isTachosMode =
+    normalizedMode === 'tachos' || normalizedMode === 'tachos-dc' || normalizedMode === 'tachosdc';
   const resolvedEnableMcpSeek =
     enableMcpSeek !== undefined
       ? Boolean(enableMcpSeek)
       : isMcpSeekMode ||
         mcpSeeker !== runMcpSeekerCycle ||
         (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_MCP_SEEK !== 'false');
+  const resolvedEnableTachos =
+    enableTachos !== undefined
+      ? Boolean(enableTachos)
+      : isTachosMode ||
+        tachosDigestFetcher !== fetchTachosDigest ||
+        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_TACHOS !== 'false');
+  const resolvedEnableTachosKnowledge =
+    enableTachos !== undefined
+      ? Boolean(enableTachos)
+      : isTachosMode ||
+        tachosKnowledgeQuerier !== queryTachosKnowledge ||
+        (newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_TACHOS !== 'false');
 
   let activeTopicId = topicId ? Number(topicId) : null;
   const intervalMs = Math.max(0, Number(newsTopicIntervalHours) || 0) * 3600_000;
@@ -713,10 +772,11 @@ export async function runPhpBbConversationRound({
   const shouldQueryX =
     alwaysFetchX ||
     (!isMcpSeekMode &&
+      !isTachosMode &&
       (normalizedMode === 'new-topic' || (normalizedMode === 'auto' && !activeTopicId && newsDue)));
 
   let newsDigest = { sources: [], items: [] };
-  if (enableNews && !isMcpSeekMode) {
+  if (enableNews && !isMcpSeekMode && !isTachosMode) {
     try {
       const fetched = await newsFetcher({
         includeX: shouldQueryX,
@@ -735,6 +795,7 @@ export async function runPhpBbConversationRound({
   let mcpSeekReport = null;
   const shouldRunMcpSeeker =
     resolvedEnableMcpSeek &&
+    !isTachosMode &&
     (isMcpSeekMode ||
       normalizedMode === 'new-topic' ||
       (normalizedMode === 'auto' && !activeTopicId && newsDue));
@@ -760,6 +821,35 @@ export async function runPhpBbConversationRound({
     }
   }
 
+  let tachosDigestReport = null;
+  const shouldRunTachosDigest =
+    resolvedEnableTachos &&
+    !isMcpSeekMode &&
+    (isTachosMode ||
+      normalizedMode === 'new-topic' ||
+      (normalizedMode === 'auto' && !activeTopicId && newsDue));
+
+  if (shouldRunTachosDigest) {
+    try {
+      tachosDigestReport = await tachosDigestFetcher({ siteUrl: tachosSiteUrl });
+      if (tachosDigestReport && Array.isArray(tachosDigestReport.items) && tachosDigestReport.items.length > 0) {
+        newsDigest = {
+          sources: [
+            ...newsDigest.sources,
+            {
+              source: 'TACHOS (tachos.co.uk)',
+              ok: Boolean(tachosDigestReport.ok),
+              count: tachosDigestReport.items.length,
+            },
+          ],
+          items: [...tachosDigestReport.items, ...newsDigest.items],
+        };
+      }
+    } catch {
+      tachosDigestReport = null;
+    }
+  }
+
   try {
     const actions = [];
     let newTopicId = null;
@@ -770,6 +860,7 @@ export async function runPhpBbConversationRound({
     let ingestedBoards = {
       skipped: true,
       boards: [],
+      aiBoardSnapshots: [],
       totalBoards: 0,
       totalTopics: 0,
       totalPosts: 0,
@@ -799,15 +890,22 @@ export async function runPhpBbConversationRound({
     const shouldStartNewsTopic =
       !activeTopicId &&
       newsDigest.items.length > 0 &&
-      (isMcpSeekMode || normalizedMode === 'new-topic' || (normalizedMode === 'auto' && newsDue));
+      (isMcpSeekMode ||
+        isTachosMode ||
+        normalizedMode === 'new-topic' ||
+        (normalizedMode === 'auto' && newsDue));
 
     const hostRosterIds = isMcpSeekMode
       ? ['mcp-seeker']
-      : candidateEntries.map((e) => e.id);
+      : isTachosMode
+        ? ['tachos-dc']
+        : candidateEntries.map((e) => e.id);
 
     const eligibleNewsItems = isMcpSeekMode
       ? newsDigest.items.filter((item) => item.isMcpDiscovery || /mcp/i.test(item.source || ''))
-      : newsDigest.items;
+      : isTachosMode
+        ? newsDigest.items.filter((item) => item.isTachosSource || /tachos/i.test(item.source || ''))
+        : newsDigest.items;
 
     const newsPick = shouldStartNewsTopic
       ? pickFreshStoryAndHost({
@@ -820,7 +918,7 @@ export async function runPhpBbConversationRound({
     let remainingSpeakers = cappedSpeakers;
     const excludedForReplies = new Set();
 
-    // 1. Optional news/MCP-curated topic opener (keeps the AI board lively with current AI/tech & verified MCP hookups)
+    // 1. Optional news/MCP/TACHOS-curated topic opener (keeps the AI board lively with current AI/tech, verified MCP hookups, and tachos.co.uk input)
     if (newsPick) {
       const hostEntry =
         FORUM_AGENT_ROSTER.find((e) => e.id === newsPick.hostId) || candidateEntries[0];
@@ -905,9 +1003,31 @@ export async function runPhpBbConversationRound({
       }
     }
 
-    // 2. Pick responders for replies (either reacting to the freshly posted news topic or rotating across active threads)
+    // 2. Pick responders for replies (prioritizing tachosDC when an unanswered thread directly addresses tachosDC / tachos.co.uk)
     const responderPool = candidateEntries.filter((e) => !excludedForReplies.has(e.id));
-    const chosenResponders =
+    let prioritizedResponderId = null;
+    if (
+      !newTopicId &&
+      remainingSpeakers > 0 &&
+      !(Array.isArray(agentIds) && agentIds.length > 0) &&
+      responderPool.some((e) => e.id === 'tachos-dc')
+    ) {
+      const savedTachosUser = (state.accounts['tachos-dc']?.username || 'tachosDC').toLowerCase();
+      const urgentTachosThread = (ingestedBoards.aiBoardSnapshots || []).find((snap) => {
+        if (activeTopicId && snap.topicId !== activeTopicId) return false;
+        const lastAuthor = String(snap.lastAuthor || '').toLowerCase();
+        if (lastAuthor === savedTachosUser || lastAuthor === 'tachosdc' || lastAuthor.startsWith('tachosdc_')) {
+          return false;
+        }
+        return isTachosQuestionOrMention(snap.lastBody, snap.title).directMention;
+      });
+      if (urgentTachosThread) {
+        if (!activeTopicId) activeTopicId = urgentTachosThread.topicId;
+        prioritizedResponderId = 'tachos-dc';
+      }
+    }
+
+    let chosenResponders =
       Array.isArray(agentIds) && agentIds.length > 0
         ? responderPool.slice(0, remainingSpeakers)
         : [...responderPool]
@@ -916,6 +1036,16 @@ export async function runPhpBbConversationRound({
                 (state.accounts[a.id]?.lastPostAt || 0) - (state.accounts[b.id]?.lastPostAt || 0)
             )
             .slice(0, remainingSpeakers);
+
+    if (prioritizedResponderId && remainingSpeakers > 0) {
+      const priorityEntry = responderPool.find((e) => e.id === prioritizedResponderId);
+      if (priorityEntry) {
+        chosenResponders = [
+          priorityEntry,
+          ...chosenResponders.filter((e) => e.id !== prioritizedResponderId),
+        ].slice(0, remainingSpeakers);
+      }
+    }
 
     const ambientNews =
       !leadNewsStory && newsDigest.items.length > 0
@@ -1026,6 +1156,7 @@ export async function runPhpBbConversationRound({
 
       const recentPosts = mirrored.posts.slice(-12);
       const isEve = character.id === 'eve';
+      const isTachosDc = character.id === 'tachos-dc';
       const dialecticalSnapshot = isEve
         ? buildDialecticalSnapshot(store, {
             participantIds: recentPosts.map((p) => p.authorId),
@@ -1035,6 +1166,19 @@ export async function runPhpBbConversationRound({
       const dialecticalMove = isEve
         ? selectDialecticalMove({ posts: recentPosts, snapshot: dialecticalSnapshot })
         : null;
+
+      let tachosContext = null;
+      if (isTachosDc && resolvedEnableTachosKnowledge) {
+        try {
+          tachosContext = await tachosKnowledgeQuerier({
+            threadTitle: liveTopic.title,
+            posts: recentPosts,
+            siteUrl: tachosSiteUrl,
+          });
+        } catch {
+          tachosContext = null;
+        }
+      }
 
       const turn = await provider.generateTurn({
         character: fullChar,
@@ -1047,6 +1191,7 @@ export async function runPhpBbConversationRound({
         newsItem: leadNewsStory || ambientNews,
         dialecticalSnapshot,
         dialecticalMove,
+        tachosContext,
       });
 
       if (!turn.reply) {
@@ -1177,6 +1322,12 @@ export async function runPhpBbConversationRound({
         memoryId: savedMemory?.id ?? null,
         supersededMemoryId,
         dialecticalMove: dialecticalMove?.id ?? null,
+        ...(isTachosDc
+          ? {
+              tachosGrounded: Boolean(tachosContext?.ok),
+              tachosCitationCount: tachosContext?.citations?.length || 0,
+            }
+          : {}),
         evolved: Boolean(evolved),
         fandoms: summarizeCharacterFandoms(fandomState, character.id).topTopics.slice(0, 3),
       });
@@ -1203,6 +1354,15 @@ export async function runPhpBbConversationRound({
             featuredServer: mcpSeekReport.featuredServer?.remoteUrl || null,
           }
         : null,
+      tachosDigest: tachosDigestReport
+        ? {
+            ok: Boolean(tachosDigestReport.ok),
+            siteUrl: tachosDigestReport.siteUrl,
+            itemCount: tachosDigestReport.items?.length || 0,
+            usedFallback: Boolean(tachosDigestReport.usedFallback),
+            sources: tachosDigestReport.sources || [],
+          }
+        : null,
       newsDigest: {
         sources: newsDigest.sources,
         itemCount: newsDigest.items.length,
@@ -1227,6 +1387,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(JSON.stringify(res, null, 2));
   } else if (args.includes('--news-only')) {
     const res = await previewNewsDigest();
+    console.log(JSON.stringify(res, null, 2));
+  } else if (args.includes('--tachos-preview')) {
+    const siteUrl = flag('--site', process.env.TACHOS_SITE_URL || DEFAULT_TACHOS_SITE_URL);
+    const res = await fetchTachosDigest({ siteUrl });
+    console.log(JSON.stringify(res, null, 2));
+  } else if (args.includes('--tachos-ask')) {
+    const question = flag('--tachos-ask', '');
+    const siteUrl = flag('--site', process.env.TACHOS_SITE_URL || DEFAULT_TACHOS_SITE_URL);
+    const res = await queryTachosKnowledge({ question, siteUrl });
     console.log(JSON.stringify(res, null, 2));
   } else if (args.includes('--seek-mcp')) {
     const dbPath = flag('--db', process.env.TAVERN_DB_PATH || path.join(__dirname, '..', 'data', 'tavern.db'));

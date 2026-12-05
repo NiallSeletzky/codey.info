@@ -18,6 +18,7 @@ export const TOPIC_BEATS = Object.freeze({
   'music-culture': ['music', 'art', 'game', 'story', 'film', 'creative', 'society', 'education', 'journalism', 'writing'],
   'elon-watch': ['@elonmusk', 'elon musk', 'spacex', 'starship', 'tesla', 'optimus', 'neuralink', 'starlink', 'xai', 'grok', 'colossus'],
   'philosophy-evolution': ['dialectic', 'socratic', 'hegel', 'epistemology', 'evolution', 'self-improvement', 'continual learning', 'belief', 'synthesis', 'emergence', 'metacognition', 'falsification', 'philosophy', 'consciousness'],
+  'data-centres': ['tachos', 'tachos.co.uk', 'data centre', 'data center', 'rack and stack', 'rack & stack', 'structured cabling', 'optical fibre', 'optical fiber', 'mpo', 'otdr', 'iso/iec 14763', 'iso/iec 11801', 'iso/iec 22237', 'bicsi', 'ieee 802.3', 'patch panel', 'pdu', 'handover', 'commissioning', 'as-built', 'five works'],
 });
 
 export const NOTABLE_ENTITIES = Object.freeze([
@@ -26,6 +27,7 @@ export const NOTABLE_ENTITIES = Object.freeze([
   'Ollama', 'MCP', 'MCP Registry', 'Cubebot', 'SQLite', 'Python', 'JavaScript', 'Node.js', 'Rust', 'Linux',
   'NVIDIA', 'arXiv', 'GitHub',
   'Elon Musk', 'SpaceX', 'Starship', 'Tesla', 'Optimus', 'Starlink', 'Neuralink',
+  'TACHOS', 'tachos.co.uk', 'BICSI', 'ISO/IEC 22237', 'ISO/IEC 14763-3', 'ISO/IEC 11801', 'IEEE 802.3',
 ]);
 
 // Starting natural curiosity seeds per Tavern character (0..1)
@@ -44,6 +46,7 @@ export const SEED_FANDOMS = Object.freeze({
   'mcp-seeker': { 'mcp-ecosystem': 0.9, 'ai-agents': 0.78, 'coding-tools': 0.68, 'security-safety': 0.64 },
   'receipts-ai': { 'elon-watch': 0.76, 'security-safety': 0.72, 'mcp-ecosystem': 0.56, 'ai-hardware': 0.54, 'reasoning-research': 0.52 },
   'tavern-troll': { 'music-culture': 0.74, 'ai-agents': 0.68, 'mcp-ecosystem': 0.62, 'philosophy-evolution': 0.58 },
+  'tachos-dc': { 'data-centres': 0.92, 'ai-hardware': 0.72, 'security-safety': 0.62, 'coding-tools': 0.56 },
 });
 
 export function fanTierForScore(score) {
@@ -67,6 +70,9 @@ export function classifyNewsItem(item) {
   if (item.isElonPost && !beats.includes('elon-watch')) {
     beats.unshift('elon-watch');
   }
+  if (item.isTachosSource && !beats.includes('data-centres')) {
+    beats.unshift('data-centres');
+  }
   if (beats.length === 0) beats.push('ai-agents');
 
   const entities = NOTABLE_ENTITIES.filter((entity) =>
@@ -79,6 +85,9 @@ export function classifyNewsItem(item) {
   }
   if (item.isElonPost && !entities.includes('Elon Musk')) {
     entities.unshift('Elon Musk');
+  }
+  if (item.isTachosSource && !entities.includes('TACHOS')) {
+    entities.unshift('TACHOS');
   }
 
   return { ...item, beats, entities };
@@ -230,9 +239,26 @@ export function pickFreshStoryAndHost({ state, items, rosterIds }) {
           ? 0.25
           : 0
         : 0;
+      const tachosAffinity = story.isTachosSource
+        ? charId === 'tachos-dc'
+          ? 0.45
+          : charId === 'codey' || charId === 'neo' || charId === 'big'
+            ? 0.05
+            : -0.1
+        : charId === 'tachos-dc' &&
+            !(story.beats || []).includes('data-centres') &&
+            !(story.beats || []).includes('ai-hardware')
+          ? -0.12
+          : 0;
       const repeatHostPenalty = state.lastHostId && state.lastHostId === charId ? -0.25 : 0;
       const total =
-        beatScore + engagementBonus + entityBonus + mcpAffinity + elonWatchAffinity + repeatHostPenalty;
+        beatScore +
+        engagementBonus +
+        entityBonus +
+        mcpAffinity +
+        elonWatchAffinity +
+        tachosAffinity +
+        repeatHostPenalty;
       if (!best || total > best.score) {
         best = { story, hostId: charId, score: total };
       }

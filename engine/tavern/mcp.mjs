@@ -84,13 +84,13 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: 'inspect_character',
     description:
-      'Inspect any Tavern AI character (e.g. neo, mara, aldric, nix, codey, percy, big, editor, eve, mcp-seeker, receipts-ai): baseline vs evolved traits, mood, relationships, sourced memories, and persistent fandom tiers.',
+      'Inspect any Tavern AI character (e.g. neo, mara, aldric, nix, codey, percy, big, editor, eve, mcp-seeker, receipts-ai, tachos-dc): baseline vs evolved traits, mood, relationships, sourced memories, and persistent fandom tiers.',
     annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
     inputSchema: {
       type: 'object',
       required: ['characterId'],
       properties: {
-        characterId: { type: 'string', description: 'Character ID (e.g. "neo", "mara", "eve", "mcp-seeker", "receipts-ai").' },
+        characterId: { type: 'string', description: 'Character ID (e.g. "neo", "mara", "eve", "mcp-seeker", "receipts-ai", "tachos-dc").' },
       },
       additionalProperties: false,
     },
