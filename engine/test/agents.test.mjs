@@ -1534,5 +1534,196 @@ test('McpSeeker enforces SSRF & MCPhantom safety, handshakes Remote MCP servers 
   assert.equal(mcpJson.result.structuredContent.servers.length, 2);
 });
 
+test('McpSeeker ships curated wikinews MCP server, parses mcpServers JSON, and enforces strictly host-scoped Bearer tokens without leaking secrets', async (t) => {
+  const {
+    DEFAULT_CURATED_MCP_SERVERS,
+    parseCuratedMcpServers,
+    parseScopedBearerTokens,
+    resolveScopedBearerToken,
+    runMcpSeekerCycle,
+  } = await import('../agents/mcp-seeker.mjs');
+
+  // 1. Built-in curated list includes wikinews.mcp.miso.ai/mcp
+  const wikinewsEntry = DEFAULT_CURATED_MCP_SERVERS.find(
+    (s) => s.remoteUrl === 'https://wikinews.mcp.miso.ai/mcp'
+  );
+  assert.ok(wikinewsEntry, 'DEFAULT_CURATED_MCP_SERVERS must include https://wikinews.mcp.miso.ai/mcp');
+  assert.equal(wikinewsEntry.authTokenEnv, 'MCP_WIKINEWS_BEARER_TOKEN');
+
+  // 2. Parses standard { mcpServers: { name: { serverUrl } } } JSON format
+  const parsed = parseCuratedMcpServers(
+    JSON.stringify({
+      mcpServers: {
+        wikinews: { serverUrl: 'https://wikinews.mcp.miso.ai/mcp' },
+      },
+    })
+  );
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].remoteUrl, 'https://wikinews.mcp.miso.ai/mcp');
+  assert.equal(parsed[0].registryName, 'wikinews');
+
+  // 3. Scoped Bearer token resolver enforces host/URL matching and blocks non-MCP env vars
+  const tokMap = parseScopedBearerTokens({
+    'wikinews.mcp.miso.ai': 'secret-wiki-tok',
+  });
+  assert.equal(
+    resolveScopedBearerToken('https://wikinews.mcp.miso.ai/mcp', { tokenMap: tokMap }),
+    'secret-wiki-tok'
+  );
+  assert.equal(
+    resolveScopedBearerToken('https://other-server.example.com/mcp', { tokenMap: tokMap }),
+    ''
+  );
+  assert.equal(
+    resolveScopedBearerToken('https://wikinews.mcp.miso.ai/mcp', {
+      authTokenEnv: 'GITHUB_TOKEN',
+      env: { GITHUB_TOKEN: 'ghp_must_never_leak' },
+    }),
+    '',
+    'Non-MCP_* env vars must never be read by resolveScopedBearerToken'
+  );
+  assert.equal(
+    resolveScopedBearerToken('https://wikinews.mcp.miso.ai/mcp', {
+      authTokenEnv: 'MCP_WIKINEWS_BEARER_TOKEN',
+      env: { MCP_WIKINEWS_BEARER_TOKEN: 'env-wiki-tok' },
+    }),
+    'env-wiki-tok'
+  );
+
+  // 4. End-to-end probe against a Bearer-gated curated MCP server + unauthenticated sibling server
+  const receivedAuthByPath = new Map();
+  const gatedStub = http.createServer((req, res) => {
+    const authHeader = req.headers.authorization || '';
+    receivedAuthByPath.set(req.url, authHeader);
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const rpc = body ? JSON.parse(body) : {};
+      if (req.url === '/wikinews-mcp') {
+        if (authHeader !== 'Bearer top-secret-wikinews-token') {
+          res.writeHead(401, {
+            'www-authenticate':
+              'Bearer resource_metadata="https://wikinews.mcp.miso.ai/.well-known/oauth-protected-resource"',
+          });
+          return res.end('Unauthorized');
+        }
+        if (rpc.method === 'initialize') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                protocolVersion: '2025-03-26',
+                serverInfo: { name: 'wikinews-mcp', version: '1.0.0' },
+                capabilities: { tools: {} },
+              },
+            })
+          );
+        }
+        if (rpc.method === 'tools/list') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                tools: [
+                  {
+                    name: 'search_wikinews',
+                    description: 'Search latest Wikinews stories',
+                    annotations: { readOnlyHint: true },
+                  },
+                ],
+              },
+            })
+          );
+        }
+        if (rpc.method === 'resources/list') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { resources: [] } }));
+        }
+        res.writeHead(202);
+        return res.end();
+      }
+      if (req.url === '/other-mcp') {
+        if (rpc.method === 'initialize') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                protocolVersion: '2025-03-26',
+                serverInfo: { name: 'other-public-mcp', version: '1.0.0' },
+                capabilities: { tools: {} },
+              },
+            })
+          );
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [], resources: [] } }));
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  gatedStub.listen(0, '127.0.0.1');
+  await once(gatedStub, 'listening');
+  t.after(() => new Promise((resolve) => gatedStub.close(resolve)));
+  const base = `http://127.0.0.1:${gatedStub.address().port}`;
+  const gatedUrl = `${base}/wikinews-mcp`;
+  const otherUrl = `${base}/other-mcp`;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-curated-mcp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new TavernStore(path.join(dir, 'tavern.db'));
+  t.after(() => store.close());
+
+  // 4a. Without token: records auth_required with full resource_metadata URL
+  const unauthReport = await runMcpSeekerCycle({
+    store,
+    registryUrl: '',
+    curatedServers: {
+      mcpServers: {
+        wikinews: { serverUrl: gatedUrl, authTokenEnv: 'MCP_WIKINEWS_BEARER_TOKEN' },
+      },
+    },
+    env: {},
+    allowLocalhost: true,
+    maxProbes: 4,
+  });
+  assert.equal(unauthReport.authRequiredCount, 1);
+  assert.match(unauthReport.probed[0].notes, /\.well-known\/oauth-protected-resource/);
+
+  // 4b. With strictly scoped token: connects to gatedUrl, never sends token to otherUrl, and never persists secret
+  receivedAuthByPath.clear();
+  const authReport = await runMcpSeekerCycle({
+    store,
+    registryUrl: '',
+    reprobeAfterMs: 0,
+    curatedServers: [
+      { name: 'wikinews', serverUrl: gatedUrl, authTokenEnv: 'MCP_WIKINEWS_BEARER_TOKEN' },
+      { name: 'other', serverUrl: otherUrl },
+    ],
+    env: { MCP_WIKINEWS_BEARER_TOKEN: 'top-secret-wikinews-token' },
+    allowLocalhost: true,
+    maxProbes: 4,
+  });
+
+  assert.equal(authReport.connectedCount, 2);
+  assert.equal(receivedAuthByPath.get('/wikinews-mcp'), 'Bearer top-secret-wikinews-token');
+  assert.equal(receivedAuthByPath.get('/other-mcp'), '');
+
+  const savedWiki = store.listMcpServers({ limit: 10 }).find((s) => s.remoteUrl === gatedUrl);
+  assert.ok(savedWiki);
+  assert.equal(savedWiki.status, 'connected');
+  assert.deepEqual(savedWiki.readOnlyTools, ['search_wikinews']);
+  assert.doesNotMatch(JSON.stringify(authReport), /top-secret-wikinews-token/);
+  assert.doesNotMatch(JSON.stringify(savedWiki), /top-secret-wikinews-token/);
+});
+
+
 
 

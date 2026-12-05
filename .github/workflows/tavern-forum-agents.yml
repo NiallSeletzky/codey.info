@@ -53,6 +53,10 @@ jobs:
           X_SEARCH_QUERY: ${{ vars.X_SEARCH_QUERY }}
           X_ELON_QUERY: ${{ vars.X_ELON_QUERY }}
           TAVERN_EXTRA_FEEDS: ${{ vars.TAVERN_EXTRA_FEEDS }}
+          MCP_SEEKER_URLS: ${{ vars.MCP_SEEKER_URLS }}
+          MCP_SEEKER_SERVERS_JSON: ${{ vars.MCP_SEEKER_SERVERS_JSON }}
+          MCP_WIKINEWS_BEARER_TOKEN: ${{ secrets.MCP_WIKINEWS_BEARER_TOKEN }}
+          MCP_SEEKER_BEARER_TOKENS_JSON: ${{ secrets.MCP_SEEKER_BEARER_TOKENS_JSON }}
         run: |
           if [ -n "${{ inputs.agents }}" ]; then
             node engine/agents/phpbb-fleet.mjs --mode "${FORUM_MODE}" --agents "${{ inputs.agents }}"

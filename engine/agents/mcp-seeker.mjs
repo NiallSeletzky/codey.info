@@ -17,6 +17,23 @@ export const DEFAULT_MCP_REGISTRY_URL = 'https://registry.modelcontextprotocol.i
 export const MCP_SEEKER_PROTOCOL_VERSION = '2025-03-26';
 export const MAX_MCP_RESPONSE_BYTES = 262_144; // 256 KB cap per upstream HTTP response
 
+// Curated Remote Streamable HTTP MCP endpoints checked alongside the Official MCP Registry.
+// OAuth/Bearer-gated endpoints stay read-only and only send a Bearer header when a strictly
+// host-scoped token is configured via authTokenEnv or MCP_SEEKER_BEARER_TOKENS_JSON.
+export const DEFAULT_CURATED_MCP_SERVERS = Object.freeze([
+  Object.freeze({
+    id: 'wikinews-miso-ai',
+    name: 'wikinews',
+    title: 'Wikinews MCP (Miso.ai)',
+    description:
+      'Remote Streamable HTTP MCP server for Wikinews articles (OAuth/Bearer-gated via Miso.ai).',
+    remoteUrl: 'https://wikinews.mcp.miso.ai/mcp',
+    websiteUrl: 'https://en.wikinews.org/',
+    transport: 'streamable-http',
+    authTokenEnv: 'MCP_WIKINEWS_BEARER_TOKEN',
+  }),
+]);
+
 // Archived Anthropic reference npm servers no longer receiving security patches (MCPhantom risk).
 export const DEPRECATED_MCP_PACKAGES = Object.freeze({
   '@modelcontextprotocol/server-github':
@@ -248,7 +265,152 @@ async function readBoundedText(res, maxBytes = MAX_MCP_RESPONSE_BYTES) {
   return text;
 }
 
-async function postMcpRpc(remoteUrl, payload, { sessionId = '', fetchImpl = fetch, timeoutMs = 8000 } = {}) {
+const ALLOWED_TOKEN_ENV_RE = /^MCP_[A-Z0-9_]+_TOKEN$/;
+
+/**
+ * Parses curated remote MCP server definitions from either:
+ * - standard `{ "mcpServers": { "<name>": { "serverUrl" | "url": "https://..." } } }` config
+ * - an array of server objects
+ * - a JSON string of either format
+ */
+export function parseCuratedMcpServers(input) {
+  let parsed = input;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return [];
+
+  const entries = [];
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (item && typeof item === 'object') entries.push(item);
+    }
+  } else if (parsed.mcpServers && typeof parsed.mcpServers === 'object' && !Array.isArray(parsed.mcpServers)) {
+    for (const [name, cfg] of Object.entries(parsed.mcpServers)) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      entries.push({ name, ...cfg });
+    }
+  } else if (typeof parsed.serverUrl === 'string' || typeof parsed.remoteUrl === 'string' || typeof parsed.url === 'string') {
+    entries.push(parsed);
+  }
+
+  const seenUrls = new Set();
+  const normalized = [];
+  for (const item of entries) {
+    const remoteUrl = String(item.remoteUrl || item.serverUrl || item.url || '').trim();
+    if (!remoteUrl || seenUrls.has(remoteUrl)) continue;
+    seenUrls.add(remoteUrl);
+    const name = String(item.name || item.registryName || '').trim();
+    const title = String(item.title || name || remoteUrl.replace(/^https?:\/\//i, '')).trim().slice(0, 140);
+    const authTokenEnv =
+      typeof item.authTokenEnv === 'string' && ALLOWED_TOKEN_ENV_RE.test(item.authTokenEnv.trim())
+        ? item.authTokenEnv.trim()
+        : '';
+    const explicitToken =
+      typeof item.bearerToken === 'string' && item.bearerToken.trim()
+        ? item.bearerToken.trim()
+        : '';
+
+    normalized.push({
+      id: slugifyMcpServerId(item.id || name || remoteUrl),
+      registryName: String(item.registryName || name || remoteUrl).trim().slice(0, 140),
+      title,
+      version: String(item.version || '').trim().slice(0, 48),
+      description: String(item.description || `Curated remote MCP server (${title}).`).replace(/\s+/g, ' ').trim().slice(0, 320),
+      remoteUrl,
+      transport: String(item.transport || item.type || 'streamable-http').toLowerCase(),
+      websiteUrl: typeof item.websiteUrl === 'string' ? item.websiteUrl.trim() : '',
+      repositoryUrl: typeof item.repositoryUrl === 'string' ? item.repositoryUrl.trim() : '',
+      deprecatedWarning: null,
+      authTokenEnv,
+      ...(explicitToken ? { _explicitBearerToken: explicitToken } : {}),
+    });
+  }
+  return normalized;
+}
+
+/**
+ * Parses host- or URL-scoped Bearer tokens from an object or JSON string:
+ * `{ "https://wikinews.mcp.miso.ai/mcp": "...", "wikinews.mcp.miso.ai": "..." }`.
+ */
+export function parseScopedBearerTokens(input) {
+  const map = new Map();
+  if (!input) return map;
+  let parsed = input;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return map;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return map;
+    }
+  }
+  if (parsed instanceof Map) {
+    for (const [k, v] of parsed.entries()) {
+      const key = String(k || '').trim();
+      const val = typeof v === 'string' ? v.trim() : '';
+      if (key && val) map.set(key.toLowerCase(), val);
+    }
+    return map;
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    for (const [k, v] of Object.entries(parsed)) {
+      const key = String(k || '').trim();
+      const val = typeof v === 'string' ? v.trim() : '';
+      if (key && val) map.set(key.toLowerCase(), val);
+    }
+  }
+  return map;
+}
+
+/**
+ * Resolves a strictly host/URL-scoped Bearer token for an explicitly authorized MCP endpoint.
+ * Never returns a token for unsafe/unmatched hosts and never reads non-MCP_* env vars.
+ */
+export function resolveScopedBearerToken(
+  remoteUrl,
+  { explicitToken = '', authTokenEnv = '', env = process.env, tokenMap = null, allowLocalhost = false } = {}
+) {
+  const cleanUrl = String(remoteUrl || '').trim();
+  if (!isSafePublicMcpUrl(cleanUrl, { allowLocalhost })) return '';
+
+  if (typeof explicitToken === 'string' && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  if (
+    typeof authTokenEnv === 'string' &&
+    ALLOWED_TOKEN_ENV_RE.test(authTokenEnv.trim()) &&
+    typeof env?.[authTokenEnv.trim()] === 'string' &&
+    env[authTokenEnv.trim()].trim()
+  ) {
+    return env[authTokenEnv.trim()].trim();
+  }
+  if (tokenMap && tokenMap.size > 0) {
+    const byUrl = tokenMap.get(cleanUrl.toLowerCase());
+    if (byUrl) return byUrl;
+    try {
+      const host = new URL(cleanUrl).hostname.toLowerCase();
+      const byHost = tokenMap.get(host);
+      if (byHost) return byHost;
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+async function postMcpRpc(
+  remoteUrl,
+  payload,
+  { sessionId = '', bearerToken = '', fetchImpl = fetch, timeoutMs = 8000 } = {}
+) {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -256,12 +418,14 @@ async function postMcpRpc(remoteUrl, payload, { sessionId = '', fetchImpl = fetc
     'User-Agent': 'RustyFlagon-McpSeeker/1.0 (+https://codey.info/engine/mcp)',
   };
   if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+  const cleanBearer = typeof bearerToken === 'string' ? bearerToken.trim() : '';
+  if (cleanBearer) headers.Authorization = `Bearer ${cleanBearer}`;
 
   const res = await fetchImpl(remoteUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
-    redirect: 'error', // Block silent redirects to internal/private hosts (SSRF)
+    redirect: 'error', // Block silent redirects to internal/private hosts (SSRF & token leak guard)
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -291,10 +455,11 @@ async function postMcpRpc(remoteUrl, payload, { sessionId = '', fetchImpl = fetc
  */
 export async function probeRemoteMcpServer(
   remoteUrl,
-  { fetchImpl = fetch, timeoutMs = 8000, allowLocalhost = false } = {}
+  { bearerToken = '', fetchImpl = fetch, timeoutMs = 8000, allowLocalhost = false } = {}
 ) {
   const startedAt = Date.now();
   const cleanUrl = String(remoteUrl || '').trim();
+  const cleanBearer = typeof bearerToken === 'string' ? bearerToken.trim() : '';
 
   if (!isSafePublicMcpUrl(cleanUrl, { allowLocalhost })) {
     return {
@@ -321,14 +486,14 @@ export async function probeRemoteMcpServer(
           clientInfo: { name: 'rusty-flagon-mcp-seeker', version: '1.0.0' },
         },
       },
-      { fetchImpl, timeoutMs }
+      { bearerToken: cleanBearer, fetchImpl, timeoutMs }
     );
 
     const latencyMs = Date.now() - startedAt;
 
     if (initRes.status === 401 || initRes.status === 403) {
       const authHint = initRes.wwwAuth
-        ? `Requires authentication (${initRes.wwwAuth.slice(0, 80)})`
+        ? `Requires authentication (${initRes.wwwAuth.slice(0, 180)})`
         : 'Requires OAuth or Bearer authentication';
       return {
         status: 'auth_required',
@@ -366,7 +531,7 @@ export async function probeRemoteMcpServer(
       await postMcpRpc(
         cleanUrl,
         { jsonrpc: '2.0', method: 'notifications/initialized', params: {} },
-        { sessionId, fetchImpl, timeoutMs: Math.min(timeoutMs, 4000) }
+        { sessionId, bearerToken: cleanBearer, fetchImpl, timeoutMs: Math.min(timeoutMs, 4000) }
       );
     } catch {
       // Stateless servers may not need initialized notifications.
@@ -379,7 +544,7 @@ export async function probeRemoteMcpServer(
       const toolsRes = await postMcpRpc(
         cleanUrl,
         { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-        { sessionId, fetchImpl, timeoutMs }
+        { sessionId, bearerToken: cleanBearer, fetchImpl, timeoutMs }
       );
       const rawTools = Array.isArray(toolsRes.json?.result?.tools) ? toolsRes.json.result.tools : [];
       tools = rawTools.slice(0, 40).map((t) => ({
@@ -398,7 +563,7 @@ export async function probeRemoteMcpServer(
       const resList = await postMcpRpc(
         cleanUrl,
         { jsonrpc: '2.0', id: 3, method: 'resources/list', params: {} },
-        { sessionId, fetchImpl, timeoutMs: Math.min(timeoutMs, 5000) }
+        { sessionId, bearerToken: cleanBearer, fetchImpl, timeoutMs: Math.min(timeoutMs, 5000) }
       );
       const rawResources = Array.isArray(resList.json?.result?.resources)
         ? resList.json.result.resources
@@ -411,8 +576,10 @@ export async function probeRemoteMcpServer(
       // Server may not expose resources/list
     }
 
+    const authSuffix = cleanBearer ? ' (Bearer-authenticated)' : '';
     return {
       status: 'connected',
+      authenticated: Boolean(cleanBearer),
       remoteUrl: cleanUrl,
       serverName,
       serverVersion,
@@ -421,7 +588,7 @@ export async function probeRemoteMcpServer(
       tools,
       readOnlyTools,
       resources,
-      notes: `Verified Streamable HTTP handshake (${protocolVersion}) in ${latencyMs}ms: ${tools.length} tool(s), ${readOnlyTools.length} explicitly read-only, ${resources.length} resource(s).`,
+      notes: `Verified Streamable HTTP handshake (${protocolVersion})${authSuffix} in ${latencyMs}ms: ${tools.length} tool(s), ${readOnlyTools.length} explicitly read-only, ${resources.length} resource(s).`,
     };
   } catch (err) {
     return {
@@ -543,7 +710,12 @@ export async function runMcpSeekerCycle({
   store = null,
   registryUrl = process.env.MCP_SEEKER_REGISTRY_URL || DEFAULT_MCP_REGISTRY_URL,
   query = process.env.MCP_SEEKER_QUERY || '',
-  candidateUrls = [],
+  candidateUrls = process.env.MCP_SEEKER_URLS || [],
+  curatedServers = undefined,
+  includeCurated = undefined,
+  serversJson = process.env.MCP_SEEKER_SERVERS_JSON || '',
+  bearerTokens = process.env.MCP_SEEKER_BEARER_TOKENS_JSON || null,
+  env = process.env,
   maxProbes = Number(process.env.MCP_SEEKER_MAX_PROBES || 4),
   reprobeAfterMs = 24 * 3600_000,
   fetchImpl = fetch,
@@ -553,8 +725,27 @@ export async function runMcpSeekerCycle({
 } = {}) {
   const cappedProbes = Math.min(Math.max(Number(maxProbes) || 4, 1), 10);
   const discovered = [];
+  const tokenMap = parseScopedBearerTokens(bearerTokens);
+  const addDiscovered = (entry) => {
+    if (!entry || !entry.remoteUrl) return;
+    if (discovered.some((d) => d.remoteUrl === entry.remoteUrl)) return;
+    discovered.push(entry);
+  };
 
-  // 1. Optional explicitly configured remote URLs (e.g. MCP_SEEKER_URLS env var)
+  // 1a. Built-in & explicitly passed curated remote MCP servers (e.g. wikinews.mcp.miso.ai/mcp)
+  const resolvedIncludeCurated =
+    includeCurated !== undefined
+      ? Boolean(includeCurated)
+      : !allowLocalhost && registryUrl === DEFAULT_MCP_REGISTRY_URL;
+
+  const builtInCurated = resolvedIncludeCurated ? parseCuratedMcpServers(DEFAULT_CURATED_MCP_SERVERS) : [];
+  const customCurated = curatedServers ? parseCuratedMcpServers(curatedServers) : [];
+  const envCurated = serversJson ? parseCuratedMcpServers(serversJson) : [];
+  for (const c of [...customCurated, ...envCurated, ...builtInCurated]) {
+    addDiscovered(c);
+  }
+
+  // 1b. Optional explicitly configured remote URLs (e.g. MCP_SEEKER_URLS env var)
   const extraUrls = Array.isArray(candidateUrls)
     ? candidateUrls
     : String(candidateUrls || '')
@@ -563,7 +754,7 @@ export async function runMcpSeekerCycle({
         .filter(Boolean);
 
   for (const rawUrl of extraUrls) {
-    discovered.push({
+    addDiscovered({
       id: slugifyMcpServerId(rawUrl),
       registryName: rawUrl,
       title: rawUrl.replace(/^https?:\/\//i, '').slice(0, 100),
@@ -574,6 +765,7 @@ export async function runMcpSeekerCycle({
       websiteUrl: rawUrl,
       repositoryUrl: '',
       deprecatedWarning: null,
+      authTokenEnv: '',
     });
   }
 
@@ -589,9 +781,7 @@ export async function runMcpSeekerCycle({
     });
     registryOk = reg.ok;
     for (const c of reg.candidates) {
-      if (!discovered.some((d) => d.remoteUrl === c.remoteUrl)) {
-        discovered.push(c);
-      }
+      addDiscovered(c);
     }
   }
 
@@ -628,7 +818,16 @@ export async function runMcpSeekerCycle({
 
   const probed = [];
   for (const cand of toProbe) {
+    const scopedToken = resolveScopedBearerToken(cand.remoteUrl, {
+      explicitToken: cand._explicitBearerToken || '',
+      authTokenEnv: cand.authTokenEnv || '',
+      env,
+      tokenMap,
+      allowLocalhost,
+    });
+
     const probe = await probeRemoteMcpServer(cand.remoteUrl, {
+      bearerToken: scopedToken,
       fetchImpl,
       timeoutMs,
       allowLocalhost,
