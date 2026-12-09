@@ -17,6 +17,7 @@ const MAX_RATE_MAP_SIZE = 5000;
 const ALLOWED_DISCOVERY_HOSTS = new Set([
   'codey.info',
   'www.codey.info',
+  'ai.codey.info',
   'localhost',
   '127.0.0.1',
   '[::1]',

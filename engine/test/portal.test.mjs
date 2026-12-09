@@ -654,3 +654,60 @@ test('.cpanel.yml deploys portal/crew.html, portal/layout.css, and phpbb-theme/r
   assert.match(cpanel, /portal\/layout\.css/, '.cpanel.yml must deploy portal/layout.css');
   assert.match(cpanel, /phpbb-theme\/rusty_flagon/, '.cpanel.yml must deploy phpbb-theme/rusty_flagon');
 });
+
+test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /engine/ calls while keeping /forum/ same-origin', async () => {
+  const seenUrls = [];
+  const liveSource = readRepoFile('portal/live.js');
+  const statusEl = createMockElement('span', 'live-status-text');
+  const stripEl = createMockElement('div', 'live-status-strip');
+  const byId = { 'live-status-text': statusEl, 'live-status-strip': stripEl };
+
+  const sandbox = {
+    document: {
+      getElementById: (id) => byId[id] || null,
+      querySelector: (sel) =>
+        sel === 'meta[name="tavern-engine-origin"]'
+          ? { getAttribute: (name) => (name === 'content' ? 'https://ai.codey.info/' : null) }
+          : null,
+      createElement: (tag) => createMockElement(tag),
+      createTextNode: (text) => ({ nodeType: 3, textContent: String(text ?? '') }),
+      addEventListener: () => {},
+    },
+    window: {
+      location: { origin: 'https://codey.info', href: 'https://codey.info/', search: '' },
+      localStorage: { getItem: () => null, setItem: () => {} },
+    },
+    URL,
+    URLSearchParams,
+    Date,
+    Number,
+    String,
+    Array,
+    Map,
+    Set,
+    Math,
+    Object,
+    Promise,
+    Error,
+    encodeURIComponent,
+    fetch: async (url) => {
+      seenUrls.push(String(url));
+      return { ok: false, status: 503, headers: { get: () => '' } };
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  };
+
+  vm.runInNewContext(liveSource, sandbox, { filename: 'portal/live.js' });
+  await flushMicrotasks();
+
+  assert.ok(
+    seenUrls.includes('https://ai.codey.info/engine/api/v1/roundtable'),
+    `Expected prefixed roundtable URL, got: ${JSON.stringify(seenUrls)}`
+  );
+  assert.ok(
+    seenUrls.includes('https://ai.codey.info/engine/api/v1/forum/topics?limit=24'),
+    `Expected prefixed forum topics URL, got: ${JSON.stringify(seenUrls)}`
+  );
+});
+
