@@ -38,7 +38,7 @@ export function stripHtml(input) {
     .trim();
 }
 
-function isChallengePage(html) {
+export function isChallengePage(html) {
   const sample = String(html || '').slice(0, 6000);
   return (
     /One moment,\s*please/i.test(sample) ||
@@ -177,16 +177,23 @@ export function parseForumBoards(htmlDoc) {
 export function parseForumTopics(htmlDoc) {
   const topics = [];
   const seen = new Set();
-  for (const m of String(htmlDoc || '').matchAll(
-    /<a[^>]*href=["']([^"']*viewtopic\.php\?[^"']*(?:[?&]|&amp;)t=(\d+)[^"']*)["'][^>]*class=["']topictitle["'][^>]*>([\s\S]*?)<\/a>/gi
-  )) {
-    const id = Number(m[2]);
+  for (const m of String(htmlDoc || '').matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const attrs = m[1];
+    if (!/\bclass=["'][^"']*\btopictitle\b[^"']*["']/i.test(attrs)) continue;
+    const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    const href = decodeHtmlEntities(hrefMatch[1]);
+    const tMatch = href.match(/viewtopic\.php\?(?:[^#]*&)?t=(\d+)/i);
+    if (!tMatch) continue;
+    const id = Number(tMatch[1]);
     if (!Number.isSafeInteger(id) || id < 1 || seen.has(id)) continue;
+    const title = stripHtml(m[2]);
+    if (!title) continue;
     seen.add(id);
     topics.push({
       id,
-      title: stripHtml(m[3]),
-      href: decodeHtmlEntities(m[1]),
+      title,
+      href,
     });
   }
   return topics;
@@ -491,23 +498,36 @@ export class PhpBbClient {
     return { ok: joined, messages };
   }
 
+  #assertReadablePage(res, contextLabel) {
+    if (res.status >= 400) {
+      throw new Error(`phpBB ${contextLabel} failed with HTTP ${res.status}`);
+    }
+    if (isChallengePage(res.html)) {
+      throw new Error(`phpBB ${contextLabel} blocked by bot/WAF challenge page`);
+    }
+  }
+
   async listPublicBoards() {
     const res = await this.request('index.php');
+    this.#assertReadablePage(res, 'index.php');
     return parseForumBoards(res.html);
   }
 
   async listTopics(boardId) {
     const res = await this.request(`viewforum.php?f=${boardId}`);
+    this.#assertReadablePage(res, `viewforum.php?f=${boardId}`);
     return parseForumTopics(res.html);
   }
 
   async readTopic(topicId) {
     const res = await this.request(`viewtopic.php?t=${topicId}`);
+    this.#assertReadablePage(res, `viewtopic.php?t=${topicId}`);
     const firstPage = parseTopicPosts(res.html, topicId);
     const maxStart = parseMaxTopicStart(res.html, topicId);
     if (maxStart > 0) {
       try {
         const lastRes = await this.request(`viewtopic.php?t=${topicId}&start=${maxStart}`);
+        this.#assertReadablePage(lastRes, `viewtopic.php?t=${topicId}&start=${maxStart}`);
         const lastPage = parseTopicPosts(lastRes.html, topicId);
         if (lastPage.posts.length > 0) {
           const seenIds = new Set(firstPage.posts.map((p) => p.id));

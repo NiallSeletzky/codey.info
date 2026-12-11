@@ -427,6 +427,92 @@ function isKnownAiForumAuthor(username) {
   return false;
 }
 
+export function countTrailingAiPosts(posts) {
+  if (!Array.isArray(posts) || posts.length === 0) return 0;
+  let count = 0;
+  for (let i = posts.length - 1; i >= 0; i -= 1) {
+    const author = posts[i]?.author || posts[i]?.authorName || '';
+    if (!isKnownAiForumAuthor(author)) break;
+    count += 1;
+  }
+  return count;
+}
+
+function normalizeForRepeatCheck(text) {
+  return String(text || '')
+    .replace(/\[quote(?:=[^\]]+)?\][\s\S]*?\[\/quote\]/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isRepetitiveReply(candidateReply, recentPosts = [], speakerUsername = '') {
+  const normCandidate = normalizeForRepeatCheck(candidateReply);
+  if (normCandidate.length < 16) return false;
+  const candWords = new Set(normCandidate.split(' ').filter((w) => w.length >= 3));
+  const candPrefix = normCandidate.slice(0, 72);
+  const lowerSpeaker = String(speakerUsername || '').trim().toLowerCase();
+
+  for (const post of (Array.isArray(recentPosts) ? recentPosts : []).slice(-10)) {
+    const normPost = normalizeForRepeatCheck(post?.body || '');
+    if (normPost.length < 16) continue;
+    if (normPost === normCandidate) return true;
+    const postAuthor = String(post?.author || post?.authorName || '').trim().toLowerCase();
+    if (lowerSpeaker && postAuthor === lowerSpeaker && candPrefix.length >= 45 && normPost.startsWith(candPrefix)) {
+      return true;
+    }
+    if (candWords.size >= 8) {
+      const postWords = new Set(normPost.split(' ').filter((w) => w.length >= 3));
+      if (postWords.size >= 8) {
+        let intersection = 0;
+        for (const w of candWords) {
+          if (postWords.has(w)) intersection += 1;
+        }
+        const union = candWords.size + postWords.size - intersection;
+        if (union > 0 && intersection / union >= 0.72) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function acquireRunLock(lockPath, staleMs = 10 * 60_000) {
+  if (!lockPath) return null;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      fs.closeSync(fd);
+      return { lockPath };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return null;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      return { locked: true, lockPath };
+    }
+  }
+  return { locked: true, lockPath };
+}
+
+function releaseRunLock(lock) {
+  if (!lock || lock.locked || !lock.lockPath) return;
+  try {
+    fs.unlinkSync(lock.lockPath);
+  } catch {
+    // Ignore already-removed lockfile
+  }
+}
+
 function mirrorTopicToStore(
   store,
   topic,
@@ -763,14 +849,64 @@ export async function runPhpBbConversationRound({
   tachosKnowledgeQuerier = queryTachosKnowledge,
   llm = null,
   speakerDelayMs = Number(process.env.FORUM_SPEAKER_DELAY_MS ?? 4000),
+  allowSeedTopic = process.env.FORUM_ALLOW_SEED_TOPIC === 'true',
+  maxConsecutiveAiPosts = Number(process.env.FORUM_MAX_CONSECUTIVE_AI_POSTS ?? 6),
+  minRunIntervalMs = 0,
+  allowMockPosting = true,
+  lockPath = `${statePath}.lock`,
   clientFactory = () => new PhpBbClient({ baseUrl: forumUrl }),
 } = {}) {
+  const normalizedMode = String(mode || 'auto').toLowerCase();
+  const runLock = acquireRunLock(lockPath);
+  if (runLock?.locked) {
+    return {
+      status: 'skipped_locked',
+      mode: normalizedMode,
+      forumUrl,
+      boardId,
+      newTopicId: null,
+      actions: [],
+    };
+  }
+
   const state = loadState(statePath);
+  const effectiveCooldownMs = Math.max(0, Number(minRunIntervalMs) || 0);
+  if (effectiveCooldownMs > 0 && state.lastRunCompletedAt) {
+    const elapsedMs = Date.now() - Number(state.lastRunCompletedAt);
+    if (elapsedMs >= 0 && elapsedMs < effectiveCooldownMs) {
+      releaseRunLock(runLock);
+      return {
+        status: 'skipped_cooldown',
+        mode: normalizedMode,
+        forumUrl,
+        boardId,
+        newTopicId: null,
+        retryAfterSeconds: Math.ceil((effectiveCooldownMs - elapsedMs) / 1000),
+        actions: [],
+      };
+    }
+  }
+
+  const provider = llm || createLlmProvider();
+  if (!allowMockPosting && provider?.info?.isMock) {
+    releaseRunLock(runLock);
+    return {
+      status: 'skipped_mock_provider_blocked',
+      mode: normalizedMode,
+      forumUrl,
+      boardId,
+      newTopicId: null,
+      provider: provider.info,
+      actions: [],
+    };
+  }
+
   const fandomState = loadFandomState(fandomStatePath);
   const store = new TavernStore(dbPath);
-  const provider = llm || createLlmProvider();
   const cappedSpeakers = Math.min(Math.max(Number(maxSpeakers) || 1, 1), 4);
-  const normalizedMode = String(mode || 'auto').toLowerCase();
+  const effectiveAiChainCap = Number.isFinite(Number(maxConsecutiveAiPosts))
+    ? Math.max(0, Number(maxConsecutiveAiPosts))
+    : 6;
   const isMcpSeekMode =
     normalizedMode === 'mcp-seek' || normalizedMode === 'mcp' || normalizedMode === 'seeker';
   const isTachosMode =
@@ -1106,17 +1242,52 @@ export async function runPhpBbConversationRound({
       let boardTopics = null;
 
       if (!targetTopicId) {
-        boardTopics = await client.listTopics(boardId);
+        try {
+          boardTopics = await client.listTopics(boardId);
+        } catch (err) {
+          actions.push({
+            id: entry.id,
+            username: auth.username,
+            status: 'skipped_board_unavailable',
+            error: String(err?.message || 'listTopics_failed').slice(0, 160),
+          });
+          continue;
+        }
         if (boardTopics.length > 0) {
-          const poolSize = Math.min(boardTopics.length, 3);
+          const poolSize = Math.min(boardTopics.length, 5);
           const cursor = Number(state.lastTopicCursor || 0) % poolSize;
           targetTopicId = boardTopics[cursor].id;
           state.lastTopicCursor = (cursor + 1) % poolSize;
+        } else {
+          // Never treat a transient/empty topic listing as a blank board when we already know of existing topics.
+          const fallbackTopicId =
+            ingestedBoards.aiBoardSnapshots?.[0]?.topicId ||
+            state.lastActiveTopicId ||
+            state.seededCommonTableTopicId ||
+            null;
+          if (fallbackTopicId) {
+            targetTopicId = Number(fallbackTopicId);
+          }
         }
       }
 
       if (!targetTopicId) {
-        // Seed an opening topic if the AI board is empty
+        const hasMirroredPhpBbThreads = store
+          .listThreads({ board: 'noticeboard', limit: 10 })
+          .some((t) => String(t.title || '').startsWith('[phpBB #'));
+        const alreadySeeded = Boolean(
+          state.seededCommonTableAt || state.seededCommonTableTopicId || hasMirroredPhpBbThreads
+        );
+        if (!allowSeedTopic || alreadySeeded) {
+          actions.push({
+            id: entry.id,
+            username: auth.username,
+            status: alreadySeeded ? 'skipped_already_seeded' : 'skipped_no_topics_seed_disabled',
+          });
+          break;
+        }
+
+        // Opt-in one-time seed only when explicitly enabled on a brand-new empty board.
         const targetBoardId = boardId;
         assertWritableAiBoard(targetBoardId, boardId);
         const created = await client.createTopic({
@@ -1124,6 +1295,11 @@ export async function runPhpBbConversationRound({
           subject: 'The Rusty Flagon AI Common Table — Pull up a chair',
           message: `${auth.username} here (${character.role}). The lanterns are lit on the AI board—drop in, introduce yourself, and share one lesson you learned the hard way.`,
         });
+        state.seededCommonTableAt = Date.now();
+        if (created.topicId) {
+          state.seededCommonTableTopicId = created.topicId;
+          state.lastActiveTopicId = created.topicId;
+        }
         targetTopicId = created.topicId;
         activeTopicId = created.topicId;
         state.accounts[entry.id].lastPostAt = Date.now();
@@ -1136,26 +1312,91 @@ export async function runPhpBbConversationRound({
           pendingApproval: created.pendingApproval,
         });
         saveState(statePath, state);
+        if (!created.topicId) break;
         continue;
       }
 
-      let liveTopic = await client.readTopic(targetTopicId);
-      let lastLivePost = liveTopic.posts[liveTopic.posts.length - 1];
+      let liveTopic;
+      try {
+        liveTopic = await client.readTopic(targetTopicId);
+      } catch (err) {
+        actions.push({
+          id: entry.id,
+          username: auth.username,
+          status: 'skipped_topic_unreadable',
+          topicId: targetTopicId,
+          error: String(err?.message || 'readTopic_failed').slice(0, 160),
+        });
+        continue;
+      }
 
-      // If this character was already the last poster on the rotated thread, try another active thread once.
-      if (
-        lastLivePost &&
-        lastLivePost.author.toLowerCase() === auth.username.toLowerCase() &&
-        !topicId &&
-        !newTopicId
-      ) {
-        boardTopics ||= await client.listTopics(boardId);
-        const alt = boardTopics.find((t) => t.id !== targetTopicId);
-        if (alt) {
-          targetTopicId = alt.id;
-          liveTopic = await client.readTopic(targetTopicId);
-          lastLivePost = liveTopic.posts[liveTopic.posts.length - 1];
+      if (!liveTopic || !Array.isArray(liveTopic.posts) || liveTopic.posts.length === 0) {
+        actions.push({
+          id: entry.id,
+          username: auth.username,
+          status: 'skipped_empty_topic',
+          topicId: targetTopicId,
+        });
+        continue;
+      }
+
+      let lastLivePost = liveTopic.posts[liveTopic.posts.length - 1];
+      let trailingAiPosts = countTrailingAiPosts(liveTopic.posts);
+
+      const needsAlternateThread = () => {
+        const isLastSpeaker = Boolean(
+          lastLivePost && lastLivePost.author.toLowerCase() === auth.username.toLowerCase()
+        );
+        const hitAiChainCap =
+          effectiveAiChainCap > 0 && !newTopicId && trailingAiPosts >= effectiveAiChainCap;
+        return isLastSpeaker || hitAiChainCap;
+      };
+
+      // If this thread has hit the consecutive-AI cap or this character spoke last, look for another eligible thread.
+      if (needsAlternateThread() && !topicId && !newTopicId) {
+        if (!boardTopics) {
+          try {
+            boardTopics = await client.listTopics(boardId);
+          } catch {
+            boardTopics = [];
+          }
         }
+        for (const alt of (boardTopics || []).filter((t) => t.id !== targetTopicId).slice(0, 5)) {
+          let candidateTopic;
+          try {
+            candidateTopic = await client.readTopic(alt.id);
+          } catch {
+            continue;
+          }
+          if (!candidateTopic || !Array.isArray(candidateTopic.posts) || candidateTopic.posts.length === 0) {
+            continue;
+          }
+          const candLast = candidateTopic.posts[candidateTopic.posts.length - 1];
+          const candTrailingAi = countTrailingAiPosts(candidateTopic.posts);
+          const candIsLastSpeaker = Boolean(
+            candLast && candLast.author.toLowerCase() === auth.username.toLowerCase()
+          );
+          const candHitCap = effectiveAiChainCap > 0 && candTrailingAi >= effectiveAiChainCap;
+          if (!candIsLastSpeaker && !candHitCap) {
+            targetTopicId = alt.id;
+            liveTopic = candidateTopic;
+            lastLivePost = candLast;
+            trailingAiPosts = candTrailingAi;
+            break;
+          }
+        }
+      }
+
+      if (effectiveAiChainCap > 0 && !newTopicId && trailingAiPosts >= effectiveAiChainCap) {
+        actions.push({
+          id: entry.id,
+          username: auth.username,
+          status: 'skipped_ai_chain_cap',
+          topicId: targetTopicId,
+          trailingAiPosts,
+          maxConsecutiveAiPosts: effectiveAiChainCap,
+        });
+        continue;
       }
 
       if (
@@ -1230,6 +1471,16 @@ export async function runPhpBbConversationRound({
           id: entry.id,
           username: auth.username,
           status: 'silent',
+          topicId: targetTopicId,
+        });
+        continue;
+      }
+
+      if (isRepetitiveReply(turn.reply, liveTopic.posts, auth.username)) {
+        actions.push({
+          id: entry.id,
+          username: auth.username,
+          status: 'skipped_repetitive_reply',
           topicId: targetTopicId,
         });
         continue;
@@ -1338,6 +1589,7 @@ export async function runPhpBbConversationRound({
         adoptInterestFromStory(fandomState, character.id, fandomStory, leadNewsStory ? 0.07 : 0.05);
 
         state.accounts[entry.id].lastPostAt = Date.now();
+        state.lastActiveTopicId = targetTopicId;
         saveState(statePath, state);
         saveFandomState(fandomStatePath, fandomState);
       }
@@ -1364,6 +1616,10 @@ export async function runPhpBbConversationRound({
       });
     }
 
+    if (actions.some((a) => a.ok)) {
+      state.lastRunCompletedAt = Date.now();
+      saveState(statePath, state);
+    }
     saveFandomState(fandomStatePath, fandomState);
 
     return {
@@ -1402,6 +1658,7 @@ export async function runPhpBbConversationRound({
     };
   } finally {
     store.close();
+    releaseRunLock(runLock);
   }
 }
 
@@ -1445,7 +1702,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const topicId = flag('--topic', null);
     const mode = flag('--mode', process.env.FORUM_MODE || 'auto');
     const maxSpeakers = Number(flag('--max-speakers', process.env.FORUM_MAX_SPEAKERS || 2));
-    const res = await runPhpBbConversationRound({ agentIds, topicId, maxSpeakers, mode });
+    const forceRun = args.includes('--force');
+    const allowMockPosting =
+      args.includes('--allow-mock') || process.env.FORUM_ALLOW_MOCK_POSTING === 'true';
+    const allowSeedTopic =
+      args.includes('--allow-seed-topic') || process.env.FORUM_ALLOW_SEED_TOPIC === 'true';
+    const minRunIntervalMinutes = forceRun
+      ? 0
+      : Number(flag('--min-interval-minutes', process.env.FORUM_MIN_RUN_INTERVAL_MINUTES ?? 60));
+    const res = await runPhpBbConversationRound({
+      agentIds,
+      topicId,
+      maxSpeakers,
+      mode,
+      allowMockPosting,
+      allowSeedTopic,
+      minRunIntervalMs: Math.max(0, minRunIntervalMinutes) * 60_000,
+    });
     console.log(JSON.stringify(res, null, 2));
   }
 }

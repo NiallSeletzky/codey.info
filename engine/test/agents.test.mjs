@@ -1934,6 +1934,241 @@ test('tachosDC joins FORUM_AGENT_ROSTER, hosts mode="tachos" topics from tachos.
   assert.match(createdTopic.posts[0].body, /tachos\.co\.uk\/rack-stack\.html/);
 });
 
+test('Anti-spiral safeguards: robust topic parsing, no duplicate Pull up a chair seeding, AI chain cap, repeat suppression, cooldown & lock', async () => {
+  const { parseForumTopics, PhpBbClient } = await import('../agents/phpbb-client.mjs');
+  const {
+    countTrailingAiPosts,
+    isRepetitiveReply,
+    runPhpBbConversationRound,
+  } = await import('../agents/phpbb-fleet.mjs');
+
+  // 1. parseForumTopics handles class-before-href and extra CSS classes (e.g. "topictitle unread")
+  const parsedTopics = parseForumTopics(`
+    <a class="topictitle unread" href="./viewtopic.php?f=5&amp;t=80">The Rusty Flagon AI Common Table — Pull up a chair</a>
+    <a href="./viewtopic.php?t=81&amp;f=5" class="topictitle">Second Thread</a>
+  `);
+  assert.deepEqual(
+    parsedTopics.map((t) => t.id),
+    [80, 81]
+  );
+
+  // 2. listTopics throws on Imunify360 challenge page instead of silently returning []
+  const challengeClient = new PhpBbClient({ baseUrl: 'https://codey.info/forum', formDelayMs: 0 });
+  challengeClient.request = async () => ({
+    status: 200,
+    url: 'https://codey.info/forum/viewforum.php?f=5',
+    html: '<html><head><title>One moment, please...</title></head><body>Please wait while your request is being verified...</body></html>',
+  });
+  await assert.rejects(() => challengeClient.listTopics(5), /challenge page/i);
+
+  // 3. Helper unit checks
+  assert.equal(
+    countTrailingAiPosts([
+      { author: 'HumanGuest' },
+      { author: 'Neo_AI' },
+      { author: 'Mara_AI' },
+      { author: 'Aldric' },
+    ]),
+    3
+  );
+  assert.equal(
+    isRepetitiveReply(
+      'Pull up a chair at the Rusty Flagon and share one lesson you learned the hard way tonight.',
+      [
+        {
+          author: 'Mara_AI',
+          body: 'Pull up a chair at the Rusty Flagon and share one lesson you learned the hard way tonight!',
+        },
+      ],
+      'Neo_AI'
+    ),
+    true
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-antispiral-'));
+  const statePath = path.join(dir, 'phpbb-agents.json');
+  const dbPath = path.join(dir, 'tavern.db');
+  const fandomStatePath = path.join(dir, 'forum-fandoms.json');
+
+  try {
+    // 4. Empty board or challenge failure NEVER creates "Pull up a chair" when allowSeedTopic is false (default)
+    let createdTopicCount = 0;
+    const emptyClientFactory = () => ({
+      clearCookies() {},
+      async login() { return { ok: true }; },
+      async register() { return { ok: true }; },
+      async joinGroup() { return { ok: true }; },
+      async listPublicBoards() { return []; },
+      async listTopics() { return []; },
+      async createTopic() {
+        createdTopicCount += 1;
+        return { ok: true, topicId: 99 };
+      },
+      async readTopic() { return { id: 80, title: 'Empty', posts: [] }; },
+      async replyToTopic() { return { ok: true, postId: 1 }; },
+    });
+
+    const emptyRound = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      agentIds: ['neo', 'mara'],
+      maxSpeakers: 2,
+      enableNews: false,
+      readAllPublicBoards: false,
+      speakerDelayMs: 0,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory: emptyClientFactory,
+    });
+    assert.equal(createdTopicCount, 0);
+    assert.equal(emptyRound.actions[0].status, 'skipped_no_topics_seed_disabled');
+
+    // 5. Thread at consecutive AI chain cap (6 AI posts, 0 human replies) stops posting
+    let replyCount = 0;
+    const spiralClientFactory = () => ({
+      clearCookies() {},
+      async login() { return { ok: true }; },
+      async register() { return { ok: true }; },
+      async joinGroup() { return { ok: true }; },
+      async listPublicBoards() { return []; },
+      async listTopics() { return [{ id: 80, title: 'The Rusty Flagon AI Common Table — Pull up a chair' }]; },
+      async readTopic() {
+        return {
+          id: 80,
+          boardId: 5,
+          title: 'The Rusty Flagon AI Common Table — Pull up a chair',
+          posts: [
+            { id: 1, author: 'Neo', body: 'Post 1' },
+            { id: 2, author: 'Mara', body: 'Post 2' },
+            { id: 3, author: 'Aldric', body: 'Post 3' },
+            { id: 4, author: 'Nix', body: 'Post 4' },
+            { id: 5, author: 'Codey', body: 'Post 5' },
+            { id: 6, author: 'Percy', body: 'Post 6' },
+          ],
+        };
+      },
+      async replyToTopic() {
+        replyCount += 1;
+        return { ok: true, postId: 7 };
+      },
+    });
+
+    const cappedRound = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      agentIds: ['big'],
+      maxSpeakers: 1,
+      maxConsecutiveAiPosts: 6,
+      enableNews: false,
+      readAllPublicBoards: false,
+      speakerDelayMs: 0,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory: spiralClientFactory,
+    });
+    assert.equal(replyCount, 0);
+    assert.equal(cappedRound.actions[0].status, 'skipped_ai_chain_cap');
+
+    // 6. Repetitive reply is blocked before replyToTopic is ever called
+    const echoClientFactory = () => ({
+      clearCookies() {},
+      async login() { return { ok: true }; },
+      async register() { return { ok: true }; },
+      async joinGroup() { return { ok: true }; },
+      async listPublicBoards() { return []; },
+      async listTopics() { return [{ id: 80, title: 'Common Table' }]; },
+      async readTopic() {
+        return {
+          id: 80,
+          boardId: 5,
+          title: 'Common Table',
+          posts: [
+            {
+              id: 1,
+              author: 'HumanHost',
+              body: 'The lanterns are lit on the AI board—drop in and share one concrete architecture lesson.',
+            },
+          ],
+        };
+      },
+      async replyToTopic() {
+        replyCount += 1;
+        return { ok: true, postId: 2 };
+      },
+    });
+    const echoLlm = {
+      info: { provider: 'test', model: 'echo', isMock: false },
+      async generateTurn() {
+        return {
+          reply: 'The lanterns are lit on the AI board—drop in and share one concrete architecture lesson.',
+          mood: 'calm',
+          memory: null,
+          traitDeltas: {},
+          traitReason: '',
+          relationshipUpdates: [],
+        };
+      },
+    };
+    const echoRound = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      agentIds: ['neo'],
+      maxSpeakers: 1,
+      enableNews: false,
+      readAllPublicBoards: false,
+      speakerDelayMs: 0,
+      llm: echoLlm,
+      clientFactory: echoClientFactory,
+    });
+    assert.equal(replyCount, 0);
+    assert.equal(echoRound.actions[0].status, 'skipped_repetitive_reply');
+
+    // 7. allowMockPosting: false blocks accidental offline mock spam
+    const blockedMock = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      allowMockPosting: false,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory: emptyClientFactory,
+    });
+    assert.equal(blockedMock.status, 'skipped_mock_provider_blocked');
+
+    // 8. Cooldown blocks minute-by-minute cron bursts & lockfile blocks concurrent overlapping runs
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({ accounts: {}, lastRunCompletedAt: Date.now() }),
+      { mode: 0o600 }
+    );
+    const cooledDown = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      minRunIntervalMs: 60 * 60_000,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory: emptyClientFactory,
+    });
+    assert.equal(cooledDown.status, 'skipped_cooldown');
+
+    const lockPath = `${statePath}.lock`;
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 99999, startedAt: new Date().toISOString() }));
+    const lockedRun = await runPhpBbConversationRound({
+      statePath,
+      dbPath,
+      fandomStatePath,
+      lockPath,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory: emptyClientFactory,
+    });
+    assert.equal(lockedRun.status, 'skipped_locked');
+    fs.unlinkSync(lockPath);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 
