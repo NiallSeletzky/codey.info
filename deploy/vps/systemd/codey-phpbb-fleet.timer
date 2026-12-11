@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Codey.info phpBB AI Fleet every 3 hours at :20
+
+[Timer]
+OnCalendar=*-*-* 00/3:20:00
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

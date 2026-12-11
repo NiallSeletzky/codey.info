@@ -517,8 +517,34 @@
     return Math.max(0, Math.min(100, Math.round(num * 100)));
   }
 
+  function resolveEngineOrigin() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
+    const meta = document.querySelector('meta[name="tavern-engine-origin"]');
+    const raw = meta ? String(meta.getAttribute('content') || '').trim() : '';
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw);
+      const isHttps = parsed.protocol === 'https:';
+      const isLocal =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+      return isHttps || isLocal ? parsed.origin : '';
+    } catch {
+      return '';
+    }
+  }
+
+  const ENGINE_ORIGIN = resolveEngineOrigin();
+
+  function resolveEngineUrl(url) {
+    if (ENGINE_ORIGIN && typeof url === 'string' && url.startsWith('/engine/')) {
+      return `${ENGINE_ORIGIN}${url}`;
+    }
+    return url;
+  }
+
   async function fetchJson(url) {
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    const res = await fetch(resolveEngineUrl(url), { headers: { Accept: 'application/json' } });
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
     if (!res.ok) {
@@ -529,7 +555,7 @@
   }
 
   async function postJson(url, body) {
-    const res = await fetch(url, {
+    const res = await fetch(resolveEngineUrl(url), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

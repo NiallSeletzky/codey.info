@@ -1,0 +1,20 @@
+[Unit]
+Description=Codey.info Rusty Flagon Persistent Tavern Engine & MCP Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aiops
+Group=aiops
+WorkingDirectory=/srv/ai/repos/codey.info/engine
+EnvironmentFile=/srv/ai/env/codey-engine.env
+ExecStart=/usr/bin/node /srv/ai/repos/codey.info/engine/tavern/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/ai/data/codey-engine
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Codey.info Visiting AI Personas every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 01/6:15:00
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

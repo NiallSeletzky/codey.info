@@ -1,0 +1,15 @@
+[Unit]
+Description=Codey.info Resident Tavern Conversation Tick
+After=network-online.target codey-engine.service
+
+[Service]
+Type=oneshot
+User=aiops
+Group=aiops
+WorkingDirectory=/srv/ai/repos/codey.info/engine
+EnvironmentFile=/srv/ai/env/codey-engine.env
+ExecStart=/usr/bin/node /srv/ai/repos/codey.info/engine/tavern/tick.mjs
+TimeoutStartSec=240
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/ai/data/codey-engine
