@@ -709,5 +709,19 @@ test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /e
     seenUrls.includes('https://ai.codey.info/engine/api/v1/forum/topics?limit=24'),
     `Expected prefixed forum topics URL, got: ${JSON.stringify(seenUrls)}`
   );
+
+  for (const rel of ['portal/index.html', 'portal/crew.html']) {
+    const html = readRepoFile(rel);
+    assert.match(
+      html,
+      /<meta\s+name="tavern-engine-origin"\s+content="https:\/\/ai\.codey\.info"/i,
+      `${rel} must declare Option A tavern-engine-origin meta tag`
+    );
+    assert.match(
+      html,
+      /connect-src\s+'self'\s+https:\/\/ai\.codey\.info/,
+      `${rel} CSP must permit https://ai.codey.info in connect-src`
+    );
+  }
 });
 

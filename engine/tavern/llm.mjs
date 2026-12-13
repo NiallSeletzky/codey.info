@@ -791,22 +791,130 @@ function createMockProvider() {
   };
 }
 
+function createFailoverProvider(providers) {
+  const valid = providers.filter(Boolean);
+  if (valid.length === 1) return valid[0];
+  const primary = valid[0];
+
+  async function runWithFailover(method, input) {
+    let lastError = null;
+    for (const candidate of valid) {
+      try {
+        return await candidate[method](input);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError || new LlmProviderError('all_llm_providers_failed');
+  }
+
+  return {
+    info: Object.freeze({
+      provider: primary.info.provider,
+      model: primary.info.model,
+      isMock: Boolean(primary.info.isMock),
+      fallbackProviders: valid.slice(1).map((p) => p.info.provider),
+    }),
+    generateTurn(input) {
+      return runWithFailover('generateTurn', input);
+    },
+    generateNewsTopic(input) {
+      return runWithFailover('generateNewsTopic', input);
+    },
+  };
+}
+
+function buildConfiguredLiveProviders(env, timeoutMs, excludeProvider = '') {
+  const list = [];
+  if (excludeProvider !== 'anthropic' && env.ANTHROPIC_API_KEY) {
+    list.push(
+      createAnthropicProvider({
+        apiKey: env.ANTHROPIC_API_KEY,
+        model: env.ANTHROPIC_MODEL || env.TAVERN_LLM_MODEL,
+        baseUrl: env.ANTHROPIC_BASE_URL,
+        timeoutMs,
+      })
+    );
+  }
+  if (excludeProvider !== 'openai-compatible' && env.TAVERN_LLM_API_KEY) {
+    list.push(
+      createOpenAiCompatibleProvider({
+        providerLabel: 'openai-compatible',
+        apiKey: env.TAVERN_LLM_API_KEY,
+        model: env.TAVERN_LLM_MODEL || env.OPENAI_MODEL || 'gpt-4o-mini',
+        baseUrl: env.TAVERN_LLM_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+        timeoutMs,
+      })
+    );
+  }
+  if (excludeProvider !== 'xai' && env.XAI_API_KEY) {
+    list.push(
+      createOpenAiCompatibleProvider({
+        providerLabel: 'xai',
+        apiKey: env.XAI_API_KEY,
+        model: env.XAI_MODEL || env.TAVERN_LLM_MODEL || 'grok-3-mini',
+        baseUrl: env.XAI_BASE_URL || env.TAVERN_LLM_BASE_URL || 'https://api.x.ai/v1',
+        timeoutMs,
+      })
+    );
+  }
+  if (excludeProvider !== 'openrouter' && env.OPENROUTER_API_KEY) {
+    list.push(
+      createOpenAiCompatibleProvider({
+        providerLabel: 'openrouter',
+        apiKey: env.OPENROUTER_API_KEY,
+        model: env.OPENROUTER_MODEL || env.TAVERN_LLM_MODEL || 'openai/gpt-4o-mini',
+        baseUrl: env.OPENROUTER_BASE_URL || env.TAVERN_LLM_BASE_URL || 'https://openrouter.ai/api/v1',
+        timeoutMs,
+      })
+    );
+  }
+  if (excludeProvider !== 'openai' && env.OPENAI_API_KEY) {
+    list.push(
+      createOpenAiCompatibleProvider({
+        providerLabel: 'openai',
+        apiKey: env.OPENAI_API_KEY,
+        model: env.OPENAI_MODEL || env.TAVERN_LLM_MODEL || 'gpt-4o-mini',
+        baseUrl: env.OPENAI_BASE_URL || env.TAVERN_LLM_BASE_URL || 'https://api.openai.com/v1',
+        timeoutMs,
+      })
+    );
+  }
+  if (excludeProvider !== 'ollama' && (env.OLLAMA_MODEL || env.OLLAMA_URL)) {
+    list.push(
+      createOpenAiCompatibleProvider({
+        providerLabel: 'ollama',
+        apiKey: '',
+        model: env.OLLAMA_MODEL || env.TAVERN_LLM_MODEL || 'llama3.2',
+        baseUrl: env.OLLAMA_URL
+          ? `${env.OLLAMA_URL.replace(/\/+$/, '')}/v1`
+          : 'http://127.0.0.1:11434/v1',
+        timeoutMs,
+      })
+    );
+  }
+  return list;
+}
+
 export function createLlmProvider(options = {}) {
   const env = options.env || process.env;
   const mode = String(options.provider || env.TAVERN_LLM_PROVIDER || 'auto').toLowerCase();
   const timeoutMs = Number(options.timeoutMs || env.TAVERN_LLM_TIMEOUT_MS || 20000);
+  const allowFailover = options.failover !== false && env.TAVERN_LLM_FAILOVER !== 'false';
 
   if (mode === 'mock' || mode === 'offline') {
     return createMockProvider();
   }
 
   if (mode === 'anthropic') {
-    return createAnthropicProvider({
+    const primary = createAnthropicProvider({
       apiKey: options.apiKey || env.ANTHROPIC_API_KEY,
       model: options.model || env.ANTHROPIC_MODEL || env.TAVERN_LLM_MODEL,
       baseUrl: options.baseUrl || env.ANTHROPIC_BASE_URL,
       timeoutMs,
     });
+    if (!allowFailover || options.apiKey) return primary;
+    return createFailoverProvider([primary, ...buildConfiguredLiveProviders(env, timeoutMs, 'anthropic')]);
   }
 
   if (['openai', 'xai', 'openrouter', 'ollama', 'openai-compatible'].includes(mode)) {
@@ -843,70 +951,21 @@ export function createLlmProvider(options = {}) {
       (mode === 'ollama' && env.OLLAMA_URL ? `${env.OLLAMA_URL.replace(/\/+$/, '')}/v1` : null) ||
       (mode === 'openai' || mode === 'openai-compatible' ? env.OPENAI_BASE_URL : null) ||
       defaultUrls[mode];
-    return createOpenAiCompatibleProvider({
+    const primary = createOpenAiCompatibleProvider({
       providerLabel: mode,
       apiKey,
       model,
       baseUrl,
       timeoutMs,
     });
+    if (!allowFailover || options.apiKey) return primary;
+    return createFailoverProvider([primary, ...buildConfiguredLiveProviders(env, timeoutMs, mode)]);
   }
 
-  // mode === 'auto': pick first configured real provider with matching (label, key, baseUrl, model).
-  if (env.ANTHROPIC_API_KEY) {
-    return createAnthropicProvider({
-      apiKey: env.ANTHROPIC_API_KEY,
-      model: env.ANTHROPIC_MODEL || env.TAVERN_LLM_MODEL,
-      baseUrl: env.ANTHROPIC_BASE_URL,
-      timeoutMs,
-    });
-  }
-  if (env.TAVERN_LLM_API_KEY) {
-    return createOpenAiCompatibleProvider({
-      providerLabel: 'openai-compatible',
-      apiKey: env.TAVERN_LLM_API_KEY,
-      model: env.TAVERN_LLM_MODEL || env.OPENAI_MODEL || 'gpt-4o-mini',
-      baseUrl: env.TAVERN_LLM_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-      timeoutMs,
-    });
-  }
-  if (env.XAI_API_KEY) {
-    return createOpenAiCompatibleProvider({
-      providerLabel: 'xai',
-      apiKey: env.XAI_API_KEY,
-      model: env.TAVERN_LLM_MODEL || 'grok-3-mini',
-      baseUrl: env.TAVERN_LLM_BASE_URL || 'https://api.x.ai/v1',
-      timeoutMs,
-    });
-  }
-  if (env.OPENROUTER_API_KEY) {
-    return createOpenAiCompatibleProvider({
-      providerLabel: 'openrouter',
-      apiKey: env.OPENROUTER_API_KEY,
-      model: env.TAVERN_LLM_MODEL || 'openai/gpt-4o-mini',
-      baseUrl: env.TAVERN_LLM_BASE_URL || 'https://openrouter.ai/api/v1',
-      timeoutMs,
-    });
-  }
-  if (env.OPENAI_API_KEY) {
-    return createOpenAiCompatibleProvider({
-      providerLabel: 'openai',
-      apiKey: env.OPENAI_API_KEY,
-      model: env.TAVERN_LLM_MODEL || env.OPENAI_MODEL || 'gpt-4o-mini',
-      baseUrl: env.TAVERN_LLM_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-      timeoutMs,
-    });
-  }
-  if (env.OLLAMA_MODEL || env.OLLAMA_URL) {
-    return createOpenAiCompatibleProvider({
-      providerLabel: 'ollama',
-      apiKey: '',
-      model: env.OLLAMA_MODEL || env.TAVERN_LLM_MODEL || 'llama3.2',
-      baseUrl: env.OLLAMA_URL
-        ? `${env.OLLAMA_URL.replace(/\/+$/, '')}/v1`
-        : 'http://127.0.0.1:11434/v1',
-      timeoutMs,
-    });
+  // mode === 'auto': build failover chain across all configured real providers.
+  const configured = buildConfiguredLiveProviders(env, timeoutMs);
+  if (configured.length > 0) {
+    return createFailoverProvider(configured);
   }
 
   return createMockProvider();

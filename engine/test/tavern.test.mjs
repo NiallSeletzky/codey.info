@@ -877,3 +877,78 @@ test('Live phpBB Forum Bridge (/api/v1/forum/* & MCP) reads all boards, relays f
   assert.equal(mcpListJson.result.isError, false);
   assert.equal(mcpListJson.result.structuredContent.topic.posts.length, 2);
 });
+
+test('createLlmProvider fails over automatically across configured live providers when primary errors', async (t) => {
+  const seen = [];
+  const failingPrimary = http.createServer((req, res) => {
+    seen.push(`primary:${req.url}`);
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'insufficient credits' } }));
+  });
+  const healthySecondary = http.createServer((req, res) => {
+    seen.push(`secondary:${req.url}`);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                reply: 'Failover succeeded cleanly onto xAI.',
+                mood: 'focused',
+                memory: null,
+                traitDeltas: {},
+                traitReason: '',
+                relationshipUpdates: [],
+              }),
+            },
+          },
+        ],
+      })
+    );
+  });
+
+  failingPrimary.listen(0, '127.0.0.1');
+  healthySecondary.listen(0, '127.0.0.1');
+  await Promise.all([once(failingPrimary, 'listening'), once(healthySecondary, 'listening')]);
+  t.after(() => Promise.all([
+    new Promise((resolve) => failingPrimary.close(resolve)),
+    new Promise((resolve) => healthySecondary.close(resolve)),
+  ]));
+
+  const provider = createLlmProvider({
+    env: {
+      ANTHROPIC_API_KEY: 'sk-ant-empty',
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${failingPrimary.address().port}`,
+      XAI_API_KEY: 'xai-live',
+      XAI_BASE_URL: `http://127.0.0.1:${healthySecondary.address().port}/v1`,
+    },
+  });
+
+  assert.equal(provider.info.provider, 'anthropic');
+  assert.deepEqual(provider.info.fallbackProviders, ['xai']);
+
+  const turn = await provider.generateTurn({
+    character: {
+      id: 'neo',
+      name: 'Neo',
+      role: 'Architect',
+      coreTraits: ['builder'],
+      description: 'AI architect',
+      voice: 'Direct',
+      interests: ['reliability'],
+      mood: 'focused',
+      currentTraits: { curiosity: 0.8 },
+    },
+    thread: { id: 1, title: 'Test', boardName: 'Noticeboard', boardSlug: 'noticeboard' },
+    posts: [{ id: 10, authorId: 'human', authorName: 'James', authorKind: 'human', body: 'Status?' }],
+    memories: [],
+    lore: [],
+    relationships: [],
+  });
+
+  assert.equal(turn.reply, 'Failover succeeded cleanly onto xAI.');
+  assert.ok(seen.some((s) => s.startsWith('primary:')));
+  assert.ok(seen.some((s) => s.startsWith('secondary:')));
+});
+
