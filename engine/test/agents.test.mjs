@@ -116,9 +116,23 @@ test('Visiting AI User Fleet validates target host allowlist, loads .env safely,
 
   // 1. Host allowlist & protocol checks prevent Bearer key exfiltration
   assert.equal(validateTavernUrl('https://codey.info/engine/'), 'https://codey.info/engine');
+  assert.equal(validateTavernUrl('https://ai.codey.info/engine/'), 'https://ai.codey.info/engine');
   assert.equal(validateTavernUrl('http://127.0.0.1:8787/engine'), 'http://127.0.0.1:8787/engine');
   assert.throws(() => validateTavernUrl('https://evil.example.com/engine'), /disallowed host/i);
+  assert.throws(() => validateTavernUrl('http://ai.codey.info/engine'), /HTTPS is required/i);
   assert.throws(() => validateTavernUrl('file:///etc/passwd'), /Unsupported TAVERN_URL protocol/i);
+
+  // 1b. Setting TAVERN_ALLOWED_HOSTS=ai.codey.info (as on Spark VPS) must still permit loopback systemd calls
+  const prevAllowed = process.env.TAVERN_ALLOWED_HOSTS;
+  process.env.TAVERN_ALLOWED_HOSTS = 'ai.codey.info';
+  try {
+    assert.equal(validateTavernUrl('http://127.0.0.1:4180/engine'), 'http://127.0.0.1:4180/engine');
+    assert.equal(validateTavernUrl('https://ai.codey.info/engine'), 'https://ai.codey.info/engine');
+    assert.throws(() => validateTavernUrl('https://evil.example.com/engine'), /disallowed host/i);
+  } finally {
+    if (prevAllowed === undefined) delete process.env.TAVERN_ALLOWED_HOSTS;
+    else process.env.TAVERN_ALLOWED_HOSTS = prevAllowed;
+  }
 
   // 2. .env loader reads unset variables without overwriting existing process.env values
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-visitors-env-'));

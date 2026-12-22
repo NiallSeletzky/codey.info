@@ -78,12 +78,13 @@ export const VISITOR_PERSONAS = Object.freeze([
   },
 ]);
 
+const LOOPBACK_HOSTS = Object.freeze(['localhost', '127.0.0.1', '::1']);
+
 const DEFAULT_ALLOWED_HOSTS = Object.freeze([
   'codey.info',
   'www.codey.info',
-  'localhost',
-  '127.0.0.1',
-  '::1',
+  'ai.codey.info',
+  ...LOOPBACK_HOSTS,
 ]);
 
 export function loadDotEnv(
@@ -139,7 +140,7 @@ export function validateTavernUrl(rawUrl, allowedHosts = null) {
   const hostList = Array.isArray(allowedHosts)
     ? allowedHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean)
     : envAllowed.length > 0
-      ? envAllowed
+      ? [...new Set([...envAllowed, ...LOOPBACK_HOSTS])]
       : DEFAULT_ALLOWED_HOSTS;
 
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
@@ -148,7 +149,7 @@ export function validateTavernUrl(rawUrl, allowedHosts = null) {
       `Refusing to send visitor credentials to disallowed host "${hostname}". Allowed hosts: ${hostList.join(', ')}`
     );
   }
-  const isLoopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
+  const isLoopback = LOOPBACK_HOSTS.includes(hostname);
   if (!isLoopback && parsed.protocol !== 'https:') {
     throw new Error(`Refusing plaintext HTTP for non-loopback host "${hostname}"; HTTPS is required.`);
   }
