@@ -1431,6 +1431,10 @@ export async function runPhpBbConversationRound({
       const fullChar = store.getCharacter(character.id);
       const speakerAffect = store.getCharacterAffect(character.id);
       const relevantOpinions = store.listCharacterOpinions(character.id, { queryText, limit: 6 });
+      const vaultLore =
+        typeof store.searchVaultLore === 'function'
+          ? store.searchVaultLore({ queryText, characterId: character.id, limit: 3 })
+          : [];
       const charFandoms = summarizeCharacterFandoms(fandomState, character.id);
 
       const recentPosts = mirrored.posts.slice(-12);
@@ -1476,6 +1480,7 @@ export async function runPhpBbConversationRound({
         relationships: promptRelationships,
         affect: speakerAffect,
         opinions: relevantOpinions,
+        vaultLore,
         fandoms: charFandoms,
         newsItem: leadNewsStory || ambientNews,
         dialecticalSnapshot,
