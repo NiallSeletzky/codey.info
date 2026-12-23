@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDialecticalSnapshot, selectDialecticalMove } from '../tavern/dialectic.mjs';
 import { createLlmProvider } from '../tavern/llm.mjs';
+import { applyPeerReinforcement, crystallizeThreadChronicle } from '../tavern/reinforce.mjs';
 import { TavernStore } from '../tavern/store.mjs';
 import {
   TOPIC_BEATS,
@@ -1881,6 +1882,8 @@ export async function runPhpBbConversationRound({
       const savedRelationships = [];
       let evolved = null;
       let supersededMemoryId = null;
+      let peerReinforcement = null;
+      let chronicle = null;
       const latestMirroredPost = recentPosts[recentPosts.length - 1] || null;
       if (posted.ok) {
         // Mirror our own reply and persist memory + affect + opinion + relationship + trait evolution in SQLite!
@@ -1991,6 +1994,49 @@ export async function runPhpBbConversationRound({
           }
         }
 
+        // Self-reinforcing peer feedback: echo supportive/challenging reactions back to the previous speaker
+        const prevAuthorId =
+          latestMirroredPost?.authorId ||
+          resolveAuthorIdFromName(lastLivePost?.author, state);
+        if (prevAuthorId && prevAuthorId !== character.id) {
+          try {
+            peerReinforcement = applyPeerReinforcement({
+              store,
+              speakerId: character.id,
+              speakerName: character.name,
+              targetId: prevAuthorId,
+              replyPostId: createdReplyPost?.id ?? null,
+              replyBody: turn.reply,
+              topicTitle: liveTopic.title,
+              relationshipUpdates: turn.relationshipUpdates || [],
+              emotionShift: turn.emotionShift || null,
+            });
+          } catch {
+            peerReinforcement = null;
+          }
+        }
+
+        // Auto-crystallize active multi-voice forum threads into searchable Living World Chronicles
+        try {
+          const chronicleDir =
+            dbPath && dbPath !== ':memory:'
+              ? path.join(path.dirname(dbPath), 'chronicles')
+              : null;
+          chronicle = crystallizeThreadChronicle({
+            store,
+            topicId: targetTopicId,
+            title: liveTopic.title,
+            posts: [
+              ...liveTopic.posts,
+              { id: posted.postId || 0, author: auth.username, body: turn.reply },
+            ],
+            sourceKind: 'phpbb',
+            chronicleDir,
+          });
+        } catch {
+          chronicle = null;
+        }
+
         // Evolve character's persistent fandoms from either the lead news story or the thread topic!
         const fandomStory =
           leadNewsStory ||
@@ -2022,6 +2068,8 @@ export async function runPhpBbConversationRound({
         supersededMemoryId,
         emotion: savedAffect?.emotion ?? null,
         opinionTopic: savedOpinion?.topicKey ?? null,
+        peerReinforcement,
+        chronicleCrystallized: Boolean(chronicle?.crystallized),
         relationshipUpdates: savedRelationships.map((r) => ({
           targetId: r.targetId,
           archetype: r.dynamic?.archetype ?? null,

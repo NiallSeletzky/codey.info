@@ -5,6 +5,7 @@
 // evolution.
 
 import { buildDialecticalSnapshot, selectDialecticalMove } from './dialectic.mjs';
+import { applyPeerReinforcement, crystallizeThreadChronicle } from './reinforce.mjs';
 import { TavernStoreError } from './store.mjs';
 
 const BOARD_HOSTS = Object.freeze({
@@ -282,7 +283,41 @@ export async function runTavernRound({
       }
     }
 
+    if (outcome.post && latestPost && latestPost.authorId && latestPost.authorId !== speaker.id) {
+      try {
+        outcome.peerReinforcement = applyPeerReinforcement({
+          store,
+          speakerId: speaker.id,
+          speakerName: speaker.name,
+          targetId: latestPost.authorId,
+          replyPostId: outcome.post.id,
+          replyBody: turnResult.reply || '',
+          topicTitle: thread.title,
+          relationshipUpdates: turnResult.relationshipUpdates || [],
+          emotionShift: turnResult.emotionShift || null,
+        });
+      } catch {
+        outcome.peerReinforcement = null;
+      }
+    }
+
     turns.push(outcome);
+  }
+
+  let chronicle = null;
+  try {
+    const refreshed = store.getThread(targetThreadId);
+    if (refreshed) {
+      chronicle = crystallizeThreadChronicle({
+        store,
+        topicId: refreshed.id,
+        title: refreshed.title,
+        posts: refreshed.posts,
+        sourceKind: 'tavern',
+      });
+    }
+  } catch {
+    chronicle = null;
   }
 
   store.logAudit('tavern_round_completed', null, {
@@ -293,6 +328,8 @@ export async function runTavernRound({
     postsCreated: turns.filter((t) => t.post).length,
     memoriesCreated: turns.filter((t) => t.memory).length,
     opinionsUpdated: turns.filter((t) => t.opinion).length,
+    peerReinforcements: turns.filter((t) => t.peerReinforcement).length,
+    chronicleCrystallized: Boolean(chronicle?.crystallized),
   });
 
   return {
@@ -300,6 +337,7 @@ export async function runTavernRound({
     threadId: thread.id,
     threadTitle: thread.title,
     provider: llm.info,
+    chronicle: chronicle?.crystallized ? chronicle : null,
     turns,
   };
 }
