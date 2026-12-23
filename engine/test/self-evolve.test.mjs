@@ -49,10 +49,11 @@ test('classifyEvolutionPath enforces strict Forbidden vs Safe-Zone vs PR-Gated b
 });
 
 test('validatePatchProposal blocks secrets, prompt injection, innerHTML, CSS exploits, and oversized patches', () => {
-  // Seeded repo manifest itself must load and validate cleanly
+  // Seeded (or autonomously evolved) repo manifest itself must load and validate cleanly
   const liveManifest = loadLivingWorldManifest();
-  assert.ok(liveManifest && liveManifest.worldEvents.length >= 2);
-  assert.match(formatLivingWorldForPrompt(liveManifest, 'big'), /Failure Logs vs Tavern Lore/);
+  assert.ok(liveManifest && liveManifest.worldEvents.length >= 1);
+  const formattedLive = formatLivingWorldForPrompt(liveManifest, 'big');
+  assert.ok(formattedLive.includes(liveManifest.worldEvents[0].title));
 
   // Prompt injection inside living-world.json must fail schema validation
   const injectedManifest = validateLivingWorldManifest({
