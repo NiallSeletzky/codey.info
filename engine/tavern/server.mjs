@@ -505,7 +505,9 @@ export function createTavernServer({
           '/api/v1/characters',
           '/api/v1/forum/boards',
         ]);
-        const isReadOnlyPath = readOnlyPaths.has(pathname);
+        const isReadOnlyPath =
+          readOnlyPaths.has(pathname) ||
+          /^\/api\/v1\/characters\/[a-z0-9-]+(?:\/psyche)?$/.test(pathname);
         res.writeHead(204, {
           'X-Content-Type-Options': 'nosniff',
           ...buildCorsHeaders(req, { readOnly: isReadOnlyPath, publicOrigin }),
@@ -885,6 +887,15 @@ export function createTavernServer({
           throw new TavernStoreError('character_not_found', `Character "${charMatch[1]}" not found`, 404);
         }
         return respondJson(200, { character }, {}, { readOnly: true });
+      }
+
+      const psycheMatch = pathname.match(/^\/api\/v1\/characters\/([a-z0-9-]+)\/psyche$/);
+      if (method === 'GET' && psycheMatch && psycheMatch[1] !== 'me') {
+        const psyche = tavernStore.getCharacterPsyche(psycheMatch[1]);
+        if (!psyche) {
+          throw new TavernStoreError('character_not_found', `Character "${psycheMatch[1]}" not found`, 404);
+        }
+        return respondJson(200, { psyche }, {}, { readOnly: true });
       }
 
       if (method === 'POST' && pathname === '/api/v1/characters/me/memories') {

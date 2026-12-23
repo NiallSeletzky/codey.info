@@ -11,6 +11,14 @@ import {
   STARTER_RELATIONSHIPS,
   STARTER_THREADS,
 } from './seed.mjs';
+import {
+  OPINION_POLICY,
+  computeNextAffect,
+  computeNextOpinion,
+  decayAffect,
+  deriveBaselineAffect,
+  normalizeTopicKey,
+} from './psyche.mjs';
 
 export class TavernStoreError extends Error {
   constructor(code, message, status = 400) {
@@ -316,11 +324,68 @@ export class TavernStore {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS character_affect (
+        character_id TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+        valence REAL NOT NULL DEFAULT 0.0,
+        arousal REAL NOT NULL DEFAULT 0.5,
+        dominance REAL NOT NULL DEFAULT 0.5,
+        emotion TEXT NOT NULL DEFAULT 'observant',
+        trigger_text TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS emotion_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        source_post_id INTEGER REFERENCES posts(id),
+        from_emotion TEXT NOT NULL,
+        to_emotion TEXT NOT NULL,
+        valence_delta REAL NOT NULL DEFAULT 0.0,
+        arousal_delta REAL NOT NULL DEFAULT 0.0,
+        dominance_delta REAL NOT NULL DEFAULT 0.0,
+        trigger_text TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS character_opinions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        topic_key TEXT NOT NULL,
+        topic_label TEXT NOT NULL,
+        stance TEXT NOT NULL,
+        polarity REAL NOT NULL DEFAULT 0.0,
+        conviction REAL NOT NULL DEFAULT 0.5,
+        source_post_ids_json TEXT NOT NULL,
+        revision_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(character_id, topic_key)
+      );
+
+      CREATE TABLE IF NOT EXISTS opinion_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        opinion_id INTEGER NOT NULL REFERENCES character_opinions(id) ON DELETE CASCADE,
+        character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        topic_key TEXT NOT NULL,
+        before_stance TEXT NOT NULL DEFAULT '',
+        after_stance TEXT NOT NULL,
+        before_polarity REAL,
+        after_polarity REAL NOT NULL,
+        before_conviction REAL,
+        after_conviction REAL NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        source_post_ids_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_threads_board_updated ON threads(board_slug, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_posts_author_created ON posts(author_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_memories_char_status ON memories(character_id, status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_trait_history_char ON trait_history(character_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_emotion_events_char ON emotion_events(character_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_opinions_char_updated ON character_opinions(character_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_opinion_history_char ON opinion_history(character_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_board_topic ON external_posts(board_id, topic_id, post_id DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_tavern_post ON external_posts(tavern_post_id);
       CREATE INDEX IF NOT EXISTS idx_external_posts_created ON external_posts(created_at DESC, id DESC);
@@ -748,6 +813,24 @@ export class TavernStore {
           invalidatedCount += 1;
         }
       }
+      // Prune deleted post ID from sourced opinions; remove opinion if zero sources remain.
+      const opinionRows = this.db
+        .prepare('SELECT id, source_post_ids_json FROM character_opinions')
+        .all();
+      const deleteOpinionStmt = this.db.prepare('DELETE FROM character_opinions WHERE id = ?');
+      const updateOpinionSourcesStmt = this.db.prepare(
+        'UPDATE character_opinions SET source_post_ids_json = ? WHERE id = ?'
+      );
+      for (const op of opinionRows) {
+        const ids = JSON.parse(op.source_post_ids_json);
+        if (!ids.includes(post.id)) continue;
+        const remaining = ids.filter((id) => id !== post.id);
+        if (remaining.length === 0) {
+          deleteOpinionStmt.run(op.id);
+        } else {
+          updateOpinionSourcesStmt.run(JSON.stringify(remaining), op.id);
+        }
+      }
       this.logAudit('post_deleted', actorId ?? post.authorId, {
         postId: post.id,
         invalidatedMemories: invalidatedCount,
@@ -883,8 +966,28 @@ export class TavernStore {
         createdAt: p.created_at,
       }));
 
+    const affect = this.getCharacterAffect(character.id);
+    const opinions = this.listCharacterOpinions(character.id, { limit: 20 });
+    const recentEmotions = this.db
+      .prepare('SELECT * FROM emotion_events WHERE character_id = ? ORDER BY id DESC LIMIT 12')
+      .all(character.id)
+      .map((e) => ({
+        id: e.id,
+        sourcePostId: e.source_post_id,
+        fromEmotion: e.from_emotion,
+        toEmotion: e.to_emotion,
+        valenceDelta: e.valence_delta,
+        arousalDelta: e.arousal_delta,
+        dominanceDelta: e.dominance_delta,
+        triggerText: e.trigger_text,
+        createdAt: e.created_at,
+      }));
+
     return {
       ...character,
+      affect,
+      recentEmotions,
+      opinions,
       memories,
       relationships,
       traitHistory,
@@ -1339,6 +1442,388 @@ export class TavernStore {
       throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
     }
     return clean;
+  }
+
+  getCharacterAffect(characterId, { nowMs = Date.now() } = {}) {
+    const charRow = this.getCharacterRow(characterId);
+    if (!charRow) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const baseline = deriveBaselineAffect(JSON.parse(charRow.baseline_traits_json));
+    const row = this.db
+      .prepare('SELECT * FROM character_affect WHERE character_id = ?')
+      .get(characterId);
+    if (!row) {
+      return {
+        characterId,
+        ...baseline,
+        baseline,
+        triggerText: '',
+        updatedAt: charRow.updated_at,
+      };
+    }
+    const decayed = decayAffect(
+      {
+        valence: row.valence,
+        arousal: row.arousal,
+        dominance: row.dominance,
+        emotion: row.emotion,
+      },
+      baseline,
+      Math.max(0, nowMs - row.updated_at)
+    );
+    return {
+      characterId,
+      ...decayed,
+      baseline,
+      triggerText: row.trigger_text || '',
+      updatedAt: row.updated_at,
+    };
+  }
+
+  applyAffectUpdate({
+    characterId,
+    valenceDelta = 0,
+    arousalDelta = 0,
+    dominanceDelta = 0,
+    emotion = '',
+    triggerText = '',
+    sourcePostId = null,
+    nowMs = Date.now(),
+  }) {
+    const charRow = this.getCharacterRow(characterId);
+    if (!charRow) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const baseline = deriveBaselineAffect(JSON.parse(charRow.baseline_traits_json));
+    const existing = this.db
+      .prepare('SELECT * FROM character_affect WHERE character_id = ?')
+      .get(characterId);
+    const prevEmotion = existing?.emotion || charRow.mood || baseline.emotion;
+    const elapsedMs = existing ? Math.max(0, nowMs - existing.updated_at) : 0;
+    const next = computeNextAffect({
+      current: existing
+        ? {
+            valence: existing.valence,
+            arousal: existing.arousal,
+            dominance: existing.dominance,
+            emotion: existing.emotion,
+          }
+        : baseline,
+      baseline,
+      delta: { valenceDelta, arousalDelta, dominanceDelta },
+      elapsedMs,
+      preferredLabel: emotion,
+    });
+    const cleanTrigger = String(triggerText || '').trim().slice(0, 180);
+    const validSourcePostId =
+      Number.isSafeInteger(Number(sourcePostId)) && Number(sourcePostId) > 0
+        ? this.db.prepare('SELECT id FROM posts WHERE id = ?').get(Number(sourcePostId))?.id ?? null
+        : null;
+
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare(`
+          INSERT INTO character_affect (character_id, valence, arousal, dominance, emotion, trigger_text, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(character_id) DO UPDATE SET
+            valence = excluded.valence,
+            arousal = excluded.arousal,
+            dominance = excluded.dominance,
+            emotion = excluded.emotion,
+            trigger_text = excluded.trigger_text,
+            updated_at = excluded.updated_at
+        `)
+        .run(characterId, next.valence, next.arousal, next.dominance, next.emotion, cleanTrigger, nowMs);
+
+      this.db
+        .prepare(`
+          INSERT INTO emotion_events (
+            character_id, source_post_id, from_emotion, to_emotion,
+            valence_delta, arousal_delta, dominance_delta, trigger_text, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          characterId,
+          validSourcePostId,
+          prevEmotion,
+          next.emotion,
+          next.appliedDeltas.valenceDelta,
+          next.appliedDeltas.arousalDelta,
+          next.appliedDeltas.dominanceDelta,
+          cleanTrigger,
+          nowMs
+        );
+
+      this.db
+        .prepare('UPDATE characters SET mood = ?, updated_at = ? WHERE id = ?')
+        .run(next.emotion, nowMs, characterId);
+
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+
+    return {
+      characterId,
+      valence: next.valence,
+      arousal: next.arousal,
+      dominance: next.dominance,
+      emotion: next.emotion,
+      baseline,
+      appliedDeltas: next.appliedDeltas,
+      triggerText: cleanTrigger,
+      updatedAt: nowMs,
+    };
+  }
+
+  listCharacterOpinions(characterId, { queryText = '', limit = 12 } = {}) {
+    const safeLimit = safeInt(limit, 12, 1, 50);
+    const rows = this.db
+      .prepare('SELECT * FROM character_opinions WHERE character_id = ? ORDER BY updated_at DESC LIMIT 60')
+      .all(characterId);
+    const tokens = String(queryText || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    const scored = rows.map((row) => {
+      const hay = `${row.topic_label} ${row.topic_key} ${row.stance}`.toLowerCase();
+      let matchScore = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) matchScore += 1;
+      }
+      return {
+        id: row.id,
+        characterId: row.character_id,
+        topicKey: row.topic_key,
+        topicLabel: row.topic_label,
+        stance: row.stance,
+        polarity: row.polarity,
+        conviction: row.conviction,
+        sourcePostIds: JSON.parse(row.source_post_ids_json),
+        revisionCount: row.revision_count,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        _score: matchScore,
+      };
+    });
+    if (tokens.length > 0) {
+      scored.sort((a, b) => {
+        if (b._score !== a._score) return b._score - a._score;
+        if (b.conviction !== a.conviction) return b.conviction - a.conviction;
+        return b.updatedAt - a.updatedAt;
+      });
+    }
+    return scored.slice(0, safeLimit).map(({ _score, ...op }) => op);
+  }
+
+  upsertOpinion({
+    characterId,
+    topic,
+    stance,
+    polarity = 0,
+    conviction = 0.5,
+    sourcePostIds = [],
+    reason = '',
+    nowMs = Date.now(),
+  }) {
+    if (!this.getCharacterRow(characterId)) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const rawIds = Array.isArray(sourcePostIds)
+      ? [...new Set(sourcePostIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))]
+      : [];
+    if (rawIds.length === 0) {
+      throw new TavernStoreError('invalid_opinion', 'Opinions must cite at least one public thread post ID', 400);
+    }
+    const placeholders = rawIds.map(() => '?').join(', ');
+    const postRows = this.db
+      .prepare(`SELECT id, is_public, deleted, opt_in_memory, author_type FROM posts WHERE id IN (${placeholders})`)
+      .all(...rawIds);
+    const eligible = postRows.filter(
+      (p) => p.is_public === 1 && p.deleted === 0 && p.opt_in_memory === 1
+    );
+    if (eligible.length !== rawIds.length) {
+      throw new TavernStoreError('ineligible_opinion_source', 'Opinion source post IDs must be public, non-deleted posts', 400);
+    }
+    const hasHumanSource = eligible.some((p) => p.author_type === 'human');
+    const maxConviction = hasHumanSource
+      ? OPINION_POLICY.maxConviction
+      : OPINION_POLICY.botOnlyMaxConviction;
+
+    let topicKey;
+    try {
+      topicKey = normalizeTopicKey(topic);
+    } catch (err) {
+      throw new TavernStoreError('invalid_opinion', err.message, 400);
+    }
+
+    const existingRow = this.db
+      .prepare('SELECT * FROM character_opinions WHERE character_id = ? AND topic_key = ?')
+      .get(characterId, topicKey);
+    const existing = existingRow
+      ? {
+          id: existingRow.id,
+          topicKey: existingRow.topic_key,
+          topicLabel: existingRow.topic_label,
+          stance: existingRow.stance,
+          polarity: existingRow.polarity,
+          conviction: existingRow.conviction,
+          sourcePostIds: JSON.parse(existingRow.source_post_ids_json),
+          revisionCount: existingRow.revision_count,
+        }
+      : null;
+
+    let next;
+    try {
+      next = computeNextOpinion({
+        existing,
+        proposal: { topic, stance, polarity, conviction },
+        maxConviction,
+      });
+    } catch (err) {
+      throw new TavernStoreError('invalid_opinion', err.message, 400);
+    }
+
+    const mergedPostIds = [...new Set([...(existing?.sourcePostIds || []), ...rawIds])].slice(-12);
+    const cleanReason = String(reason || '').trim().slice(0, 220);
+
+    this.db.exec('BEGIN');
+    try {
+      let opinionId;
+      if (existing) {
+        opinionId = existing.id;
+        this.db
+          .prepare(`
+            UPDATE character_opinions
+            SET topic_label = ?, stance = ?, polarity = ?, conviction = ?,
+                source_post_ids_json = ?, revision_count = ?, updated_at = ?
+            WHERE id = ?
+          `)
+          .run(
+            next.topicLabel,
+            next.stance,
+            next.polarity,
+            next.conviction,
+            JSON.stringify(mergedPostIds),
+            next.revisionCount,
+            nowMs,
+            opinionId
+          );
+      } else {
+        const info = this.db
+          .prepare(`
+            INSERT INTO character_opinions (
+              character_id, topic_key, topic_label, stance, polarity, conviction,
+              source_post_ids_json, revision_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+          `)
+          .run(
+            characterId,
+            next.topicKey,
+            next.topicLabel,
+            next.stance,
+            next.polarity,
+            next.conviction,
+            JSON.stringify(mergedPostIds),
+            nowMs,
+            nowMs
+          );
+        opinionId = Number(info.lastInsertRowid);
+      }
+
+      if (next.changed) {
+        this.db
+          .prepare(`
+            INSERT INTO opinion_history (
+              opinion_id, character_id, topic_key, before_stance, after_stance,
+              before_polarity, after_polarity, before_conviction, after_conviction,
+              reason, source_post_ids_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            opinionId,
+            characterId,
+            next.topicKey,
+            existing ? existing.stance : '',
+            next.stance,
+            existing ? existing.polarity : null,
+            next.polarity,
+            existing ? existing.conviction : null,
+            next.conviction,
+            cleanReason,
+            JSON.stringify(rawIds),
+            nowMs
+          );
+      }
+
+      this.db.exec('COMMIT');
+      return {
+        id: opinionId,
+        characterId,
+        topicKey: next.topicKey,
+        topicLabel: next.topicLabel,
+        stance: next.stance,
+        polarity: next.polarity,
+        conviction: next.conviction,
+        sourcePostIds: mergedPostIds,
+        revisionCount: next.revisionCount,
+        revised: Boolean(existing && next.changed),
+        updatedAt: nowMs,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  getCharacterPsyche(characterId, { nowMs = Date.now(), opinionLimit = 20, historyLimit = 20 } = {}) {
+    const row = this.getCharacterRow(characterId);
+    if (!row) return null;
+    const affect = this.getCharacterAffect(characterId, { nowMs });
+    const opinions = this.listCharacterOpinions(characterId, { limit: opinionLimit });
+    const recentEmotions = this.db
+      .prepare('SELECT * FROM emotion_events WHERE character_id = ? ORDER BY id DESC LIMIT ?')
+      .all(characterId, safeInt(historyLimit, 20, 1, 50))
+      .map((e) => ({
+        id: e.id,
+        sourcePostId: e.source_post_id,
+        fromEmotion: e.from_emotion,
+        toEmotion: e.to_emotion,
+        valenceDelta: e.valence_delta,
+        arousalDelta: e.arousal_delta,
+        dominanceDelta: e.dominance_delta,
+        triggerText: e.trigger_text,
+        createdAt: e.created_at,
+      }));
+    const opinionHistory = this.db
+      .prepare('SELECT * FROM opinion_history WHERE character_id = ? ORDER BY id DESC LIMIT ?')
+      .all(characterId, safeInt(historyLimit, 20, 1, 50))
+      .map((h) => ({
+        id: h.id,
+        opinionId: h.opinion_id,
+        topicKey: h.topic_key,
+        beforeStance: h.before_stance,
+        afterStance: h.after_stance,
+        beforePolarity: h.before_polarity,
+        afterPolarity: h.after_polarity,
+        beforeConviction: h.before_conviction,
+        afterConviction: h.after_conviction,
+        reason: h.reason,
+        sourcePostIds: JSON.parse(h.source_post_ids_json),
+        createdAt: h.created_at,
+      }));
+    return {
+      characterId,
+      name: row.name,
+      role: row.role,
+      affect,
+      recentEmotions,
+      opinions,
+      opinionHistory,
+    };
   }
 
   updateRelationship({ characterId, targetId, trustDelta = 0, affinityDelta = 0, note = '' }) {
