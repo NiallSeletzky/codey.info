@@ -511,6 +511,83 @@
   outline-offset: 2px;
 }
 
+/* Stage 4D: NPC Psyche (Live Emotional State, Held Opinions, Allies & Rivals) */
+.rt-psyche-block {
+  margin: 0.75rem 0 0.85rem;
+}
+
+.rt-psyche-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.rt-opinion-list,
+.rt-rel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.rt-opinion-card,
+.rt-rel-chip {
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(255, 248, 232, 0.04);
+  border: 1px solid rgba(212, 168, 83, 0.22);
+}
+
+.rt-opinion-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+}
+
+.rt-opinion-topic {
+  color: var(--ink, #f4ead5);
+}
+
+.rt-opinion-stance {
+  margin: 0.28rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: rgba(244, 234, 213, 0.86);
+}
+
+.rt-polarity-badge {
+  display: inline-block;
+  padding: 0.12rem 0.46rem;
+  border-radius: 999px;
+  font: 600 0.7rem system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(212, 168, 83, 0.35);
+  color: var(--gold, #e5b869);
+  background: rgba(212, 168, 83, 0.1);
+}
+
+.rt-polarity-pos,
+.rt-arch-confidant,
+.rt-arch-trusted_ally {
+  border-color: rgba(112, 196, 134, 0.45);
+  color: #9de2af;
+  background: rgba(112, 196, 134, 0.12);
+}
+
+.rt-polarity-neg,
+.rt-arch-rival,
+.rt-arch-respected_rival,
+.rt-arch-wary {
+  border-color: rgba(232, 128, 108, 0.48);
+  color: #f4a595;
+  background: rgba(232, 128, 108, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .site-head nav .nav-home,
   .site-head nav .nav-crew,

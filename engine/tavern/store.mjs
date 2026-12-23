@@ -2001,16 +2001,56 @@ export class TavernStore {
       }
     }
 
+    const relStmt = this.db.prepare(`
+      SELECT r.target_id, c.name AS target_name, r.affinity, r.trust, r.note, r.interactions
+      FROM relationships r
+      JOIN characters c ON c.id = r.target_id
+      WHERE r.character_id = ?
+      ORDER BY r.interactions DESC, r.updated_at DESC
+      LIMIT 5
+    `);
+
     const seats = this.listCharacters()
       .filter((c) => c.kind === 'resident' || c.kind === 'visiting_ai')
       .map((c) => {
         const summary = summarizeCharacterFandoms(fandomState, c.id);
+        const affect = this.getCharacterAffect(c.id);
+        const opinions = this.listCharacterOpinions(c.id, { limit: 4 }).map((op) => ({
+          topicKey: op.topicKey,
+          topicLabel: op.topicLabel,
+          stance: op.stance,
+          polarity: op.polarity,
+          conviction: op.conviction,
+          revisionCount: op.revisionCount,
+        }));
+        const relationships = relStmt.all(c.id).map((r) => ({
+          targetId: r.target_id,
+          targetName: r.target_name,
+          affinity: r.affinity,
+          trust: r.trust,
+          note: r.note,
+          interactions: r.interactions,
+          dynamic: classifyRelationshipDynamic({
+            trust: r.trust,
+            affinity: r.affinity,
+            interactions: r.interactions,
+          }),
+        }));
         return {
           id: c.id,
           name: c.name,
           role: c.role,
           kind: c.kind,
-          mood: c.mood,
+          mood: affect.emotion || c.mood,
+          affect: {
+            emotion: affect.emotion,
+            valence: affect.valence,
+            arousal: affect.arousal,
+            dominance: affect.dominance,
+            triggerText: affect.triggerText || '',
+          },
+          opinions,
+          relationships,
           baselineTraits: c.baselineTraits,
           currentTraits: c.currentTraits,
           fandoms: {
