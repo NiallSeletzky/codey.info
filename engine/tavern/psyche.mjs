@@ -270,3 +270,48 @@ export function formatPsycheForPrompt({ affect = null, opinions = [] } = {}) {
   }
   return lines.join('\n');
 }
+
+export function classifyRelationshipDynamic({ trust = 0, affinity = 0, interactions = 0 } = {}) {
+  const t = finite(trust) ? clamp(trust, -1, 1) : 0;
+  const a = finite(affinity) ? clamp(affinity, -1, 1) : 0;
+  const count = Math.max(0, Number(interactions) || 0);
+  const tension = round3(clamp((Math.max(0, -t) * 0.55 + Math.max(0, -a) * 0.45 + Math.abs(t - a) * 0.25), 0, 1));
+
+  if (t >= 0.45 && a >= 0.45) {
+    return { archetype: 'confidant', tension, label: 'confidant' };
+  }
+  if (t >= 0.35 && a >= 0.15) {
+    return { archetype: 'trusted_ally', tension, label: 'trusted ally' };
+  }
+  if (t >= 0.3 && a <= -0.15) {
+    return { archetype: 'respected_rival', tension, label: 'respected rival' };
+  }
+  if (a >= 0.3 && t <= 0.05) {
+    return { archetype: 'playful_foil', tension, label: 'playful foil' };
+  }
+  if (t <= -0.25 && a <= -0.25) {
+    return { archetype: 'rival', tension, label: 'rival' };
+  }
+  if (t <= -0.15 || a <= -0.15) {
+    return { archetype: 'wary', tension, label: 'wary acquaintance' };
+  }
+  if (count >= 3) {
+    return { archetype: 'familiar_regular', tension, label: 'familiar regular' };
+  }
+  return { archetype: 'acquaintance', tension, label: 'acquaintance' };
+}
+
+export function formatRelationshipsForPrompt(relationships = []) {
+  if (!Array.isArray(relationships) || relationships.length === 0) {
+    return '- (no established relationships with thread participants yet)';
+  }
+  return relationships
+    .slice(0, 8)
+    .map((r) => {
+      const dyn = r.dynamic || classifyRelationshipDynamic(r);
+      const tensionPart = dyn.tension >= 0.25 ? `, tension=${dyn.tension.toFixed(2)}` : '';
+      return `- ${r.targetName || r.targetId} (${r.targetId}) [${dyn.label}, trust=${r.trust}, affinity=${r.affinity}${tensionPart}]${r.note ? ` — ${r.note}` : ''}`;
+    })
+    .join('\n');
+}
+

@@ -13,6 +13,7 @@ import {
 } from './seed.mjs';
 import {
   OPINION_POLICY,
+  classifyRelationshipDynamic,
   computeNextAffect,
   computeNextOpinion,
   decayAffect,
@@ -932,6 +933,11 @@ export class TavernStore {
         trust: r.trust,
         note: r.note,
         interactions: r.interactions,
+        dynamic: classifyRelationshipDynamic({
+          trust: r.trust,
+          affinity: r.affinity,
+          interactions: r.interactions,
+        }),
         updatedAt: r.updated_at,
       }));
 
@@ -1865,6 +1871,11 @@ export class TavernStore {
       trust: nextTrust,
       note: nextNote,
       interactions,
+      dynamic: classifyRelationshipDynamic({
+        trust: nextTrust,
+        affinity: nextAffinity,
+        interactions,
+      }),
       updatedAt: now,
     };
   }
