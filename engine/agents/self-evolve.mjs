@@ -416,17 +416,31 @@ async function runGit(cwd, args, { extraEnv = null } = {}) {
 }
 
 async function defaultTestRunner(worktreeDir) {
+  const safeEnv = {
+    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: process.env.HOME || os.tmpdir(),
+    TMPDIR: process.env.TMPDIR || os.tmpdir(),
+    NODE_ENV: 'test',
+  };
   try {
     const { stdout } = await execFileAsync('npm', ['--prefix', 'engine', 'test'], {
       cwd: worktreeDir,
+      env: safeEnv,
       timeout: 120_000,
       maxBuffer: 8 * 1024 * 1024,
     });
     return { ok: true, output: String(stdout || '').slice(-1200) };
   } catch (err) {
+    const stdout = String(err?.stdout || '');
+    const stderr = String(err?.stderr || err?.message || '');
+    const failureLines = stdout
+      .split('\n')
+      .filter((l) => /^(?:not ok\b|\s*error:|\s*location:|\s*actual:|\s*expected:)/i.test(l))
+      .slice(0, 14)
+      .join('\n');
     return {
       ok: false,
-      output: `${String(err?.stdout || '').slice(-600)}\n${String(err?.stderr || err?.message || '').slice(-600)}`.trim(),
+      output: [failureLines, stdout.slice(-450), stderr.slice(-400)].filter(Boolean).join('\n').trim(),
     };
   }
 }
