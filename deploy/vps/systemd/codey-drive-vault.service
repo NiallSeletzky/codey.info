@@ -1,0 +1,16 @@
+[Unit]
+Description=Codey.info Google Drive Deep Memory & Lore Vault Sync
+After=network-online.target codey-engine.service
+
+[Service]
+Type=oneshot
+User=aiops
+Group=aiops
+WorkingDirectory=/srv/ai/repos/codey.info/engine
+EnvironmentFile=/srv/ai/env/codey-engine.env
+ExecStart=/usr/bin/node /srv/ai/repos/codey.info/engine/tavern/drive-vault.mjs
+TimeoutStartSec=300
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ReadWritePaths=/srv/ai/data/codey-engine
