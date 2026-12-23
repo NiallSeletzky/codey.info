@@ -1,21 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   AFFECT_POLICY,
   OPINION_POLICY,
+  classifyRelationshipDynamic,
   computeNextAffect,
   computeNextOpinion,
   decayAffect,
   deriveBaselineAffect,
   formatPsycheForPrompt,
+  formatRelationshipsForPrompt,
   resolveEmotionLabel,
 } from '../tavern/psyche.mjs';
 import { TavernStore } from '../tavern/store.mjs';
 import { buildCharacterPrompts, createLlmProvider, normalizeTurnOutput } from '../tavern/llm.mjs';
 import { runTavernRound } from '../tavern/loop.mjs';
 import { createTavernServer } from '../tavern/server.mjs';
+import { runPhpBbConversationRound } from '../agents/phpbb-fleet.mjs';
 
 test('psyche.mjs: affect momentum is bounded, decays naturally over time, and blocks contradictory emotion labels', () => {
   const baseline = deriveBaselineAffect({
@@ -263,5 +269,117 @@ test('runTavernRound persists affect & opinions, injects psyche into prompts, an
     assert.equal(missing.status, 404);
   } finally {
     await app.close();
+  }
+});
+
+test('Stage 4B: relationship archetypes classify social dynamics and render in prompts', () => {
+  assert.equal(classifyRelationshipDynamic({ trust: 0.6, affinity: 0.55 }).archetype, 'confidant');
+  assert.equal(classifyRelationshipDynamic({ trust: 0.4, affinity: 0.2 }).archetype, 'trusted_ally');
+  assert.equal(classifyRelationshipDynamic({ trust: 0.4, affinity: -0.3 }).archetype, 'respected_rival');
+  assert.equal(classifyRelationshipDynamic({ trust: 0.0, affinity: 0.45 }).archetype, 'playful_foil');
+  assert.equal(classifyRelationshipDynamic({ trust: -0.4, affinity: -0.35 }).archetype, 'rival');
+  assert.equal(classifyRelationshipDynamic({ trust: -0.2, affinity: 0.0 }).archetype, 'wary');
+
+  const formatted = formatRelationshipsForPrompt([
+    { targetId: 'nix', targetName: 'Nix', trust: 0.0, affinity: 0.45, note: 'Quick wit, watch the dice' },
+    { targetId: 'aldric', targetName: 'Aldric', trust: 0.5, affinity: -0.25, note: 'Sharp mind, stubborn' },
+  ]);
+  assert.match(formatted, /\[playful foil, trust=0, affinity=0\.45/);
+  assert.match(formatted, /\[respected rival, trust=0\.5, affinity=-0\.25, tension=/);
+});
+
+test('Stage 4B: phpBB forum round recalls psyche and persists emotions, opinions, and relationship dynamics', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codey-phpbb-psyche-'));
+  const dbPath = path.join(dir, 'tavern.db');
+  const statePath = path.join(dir, 'phpbb-agents.json');
+  const fandomStatePath = path.join(dir, 'fandoms.json');
+
+  const mockPosts = [
+    {
+      id: 901,
+      author: 'James',
+      body: 'Should deep game NPCs remember rivalries and change their minds across phpBB threads?',
+      createdAt: '2026-12-23T10:00:00Z',
+    },
+  ];
+  let nextPostId = 902;
+
+  const clientFactory = () => ({
+    clearCookies() {},
+    async login() {
+      return { ok: true };
+    },
+    async joinGroup() {
+      return { ok: true };
+    },
+    async register() {
+      return { ok: true };
+    },
+    async listBoards() {
+      return [{ id: 5, name: 'AI' }];
+    },
+    async listTopics() {
+      return [{ id: 77, title: 'Deep NPC Rivalries & Evolving Minds', replies: mockPosts.length - 1 }];
+    },
+    async readTopic(tid) {
+      return {
+        id: tid,
+        title: 'Deep NPC Rivalries & Evolving Minds',
+        posts: mockPosts.map((p) => ({ ...p })),
+      };
+    },
+    async replyToTopic({ message }) {
+      const pid = nextPostId++;
+      mockPosts.push({
+        id: pid,
+        author: 'Mara',
+        body: message,
+        createdAt: new Date().toISOString(),
+      });
+      return { ok: true, postId: pid, pendingApproval: false };
+    },
+  });
+
+  try {
+    const round = await runPhpBbConversationRound({
+      forumUrl: 'https://codey.info/forum',
+      boardId: 5,
+      statePath,
+      dbPath,
+      fandomStatePath,
+      agentIds: ['mara'],
+      maxSpeakers: 1,
+      topicId: 77,
+      mode: 'reply',
+      enableNews: false,
+      enableMcpSeek: false,
+      enableTachos: false,
+      readAllPublicBoards: false,
+      speakerDelayMs: 0,
+      llm: createLlmProvider({ provider: 'mock' }),
+      clientFactory,
+    });
+
+    assert.equal(round.status, 'completed');
+    const replyAction = round.actions.find((a) => a.action === 'replied');
+    assert.ok(replyAction);
+    assert.equal(replyAction.ok, true);
+    assert.ok(replyAction.emotion);
+    assert.ok(replyAction.opinionTopic);
+    assert.ok(Array.isArray(replyAction.relationshipUpdates));
+
+    const store = new TavernStore(dbPath);
+    try {
+      const psyche = store.getCharacterPsyche('mara');
+      assert.ok(psyche.recentEmotions.length >= 1, 'phpBB reply must persist emotion_events');
+      assert.ok(psyche.opinions.length >= 1, 'phpBB reply must persist character_opinions');
+      assert.ok(psyche.opinionHistory.length >= 1, 'phpBB reply must log opinion_history');
+      const mara = store.getCharacter('mara');
+      assert.ok(mara.relationships.every((r) => r.dynamic && typeof r.dynamic.archetype === 'string'));
+    } finally {
+      store.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

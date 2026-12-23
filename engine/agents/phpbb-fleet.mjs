@@ -1134,12 +1134,17 @@ export async function runPhpBbConversationRound({
           fandomState.lastNewsTopicAt = Date.now();
           fandomState.lastHostId = hostChar.id;
           adoptInterestFromStory(fandomState, hostChar.id, newsPick.story, 0.1);
-          if (draft.mood) {
-            try {
-              store.updateMood(hostChar.id, draft.mood);
-            } catch {
-              // Ignore invalid mood
-            }
+          try {
+            store.applyAffectUpdate({
+              characterId: hostChar.id,
+              valenceDelta: 0.06,
+              arousalDelta: 0.08,
+              dominanceDelta: 0.03,
+              emotion: draft.mood || 'curious',
+              triggerText: `Started phpBB topic #${created.topicId}: ${draft.subject}`.slice(0, 180),
+            });
+          } catch {
+            // Ignore affect update error
           }
           state.accounts[hostEntry.id].lastPostAt = Date.now();
           saveState(statePath, state);
@@ -1424,9 +1429,19 @@ export async function runPhpBbConversationRound({
       const queryText = `${mirrored.title} ${mirrored.posts.slice(-3).map((p) => p.body).join(' ')}`;
       const { memories, lore } = store.recallMemories(character.id, { queryText, limit: 5 });
       const fullChar = store.getCharacter(character.id);
+      const speakerAffect = store.getCharacterAffect(character.id);
+      const relevantOpinions = store.listCharacterOpinions(character.id, { queryText, limit: 6 });
       const charFandoms = summarizeCharacterFandoms(fandomState, character.id);
 
       const recentPosts = mirrored.posts.slice(-12);
+      const threadAuthorIds = new Set(recentPosts.map((p) => p.authorId));
+      const allRelationships = fullChar.relationships || [];
+      const threadRelationships = allRelationships.filter((r) => threadAuthorIds.has(r.targetId));
+      const promptRelationships = [
+        ...threadRelationships,
+        ...allRelationships.filter((r) => !threadAuthorIds.has(r.targetId)),
+      ].slice(0, 8);
+
       const isEve = character.id === 'eve';
       const isTachosDc = character.id === 'tachos-dc';
       const dialecticalSnapshot = isEve
@@ -1458,7 +1473,9 @@ export async function runPhpBbConversationRound({
         posts: recentPosts,
         memories,
         lore,
-        relationships: fullChar.relationships || [],
+        relationships: promptRelationships,
+        affect: speakerAffect,
+        opinions: relevantOpinions,
         fandoms: charFandoms,
         newsItem: leadNewsStory || ambientNews,
         dialecticalSnapshot,
@@ -1496,10 +1513,14 @@ export async function runPhpBbConversationRound({
       });
 
       let savedMemory = null;
+      let savedAffect = speakerAffect;
+      let savedOpinion = null;
+      const savedRelationships = [];
       let evolved = null;
       let supersededMemoryId = null;
+      const latestMirroredPost = recentPosts[recentPosts.length - 1] || null;
       if (posted.ok) {
-        // Mirror our own reply and persist memory + dialectical synthesis + bounded trait evolution in SQLite!
+        // Mirror our own reply and persist memory + affect + opinion + relationship + trait evolution in SQLite!
         const createdReplyPost = store.createPost({
           threadId: mirrored.id,
           authorId: character.id,
@@ -1519,6 +1540,42 @@ export async function runPhpBbConversationRound({
             tavernPostId: createdReplyPost?.id ?? null,
             createdAt: new Date().toISOString(),
           });
+        }
+        if (turn.emotionShift) {
+          try {
+            savedAffect = store.applyAffectUpdate({
+              characterId: character.id,
+              valenceDelta: turn.emotionShift.valenceDelta,
+              arousalDelta: turn.emotionShift.arousalDelta,
+              dominanceDelta: turn.emotionShift.dominanceDelta,
+              emotion: turn.emotionShift.emotion || turn.mood || '',
+              triggerText: turn.emotionShift.trigger || `phpBB topic #${targetTopicId}: ${liveTopic.title}`,
+              sourcePostId: latestMirroredPost?.id ?? null,
+            });
+          } catch {
+            // Skip malformed affect update
+          }
+        } else if (turn.mood) {
+          try {
+            store.updateMood(character.id, turn.mood);
+          } catch {
+            // Ignore invalid mood
+          }
+        }
+        if (turn.opinionUpdate) {
+          try {
+            savedOpinion = store.upsertOpinion({
+              characterId: character.id,
+              topic: turn.opinionUpdate.topic,
+              stance: turn.opinionUpdate.stance,
+              polarity: turn.opinionUpdate.polarity,
+              conviction: turn.opinionUpdate.conviction,
+              sourcePostIds: turn.opinionUpdate.sourcePostIds,
+              reason: turn.opinionUpdate.reason || `Formed on phpBB topic #${targetTopicId}`,
+            });
+          } catch {
+            // Skip unsourced or invalid opinion update
+          }
         }
         if (turn.memory) {
           try {
@@ -1558,22 +1615,16 @@ export async function runPhpBbConversationRound({
         for (const rel of turn.relationshipUpdates || []) {
           if (rel.targetId === character.id) continue;
           try {
-            store.updateRelationship({
+            const updatedRel = store.updateRelationship({
               characterId: character.id,
               targetId: rel.targetId,
               trustDelta: rel.trustDelta,
               affinityDelta: rel.affinityDelta,
               note: rel.note,
             });
+            savedRelationships.push(updatedRel);
           } catch {
             // Unknown target ID is safely skipped.
-          }
-        }
-        if (turn.mood) {
-          try {
-            store.updateMood(character.id, turn.mood);
-          } catch {
-            // Ignore invalid mood
           }
         }
 
@@ -1604,6 +1655,14 @@ export async function runPhpBbConversationRound({
         pendingApproval: posted.pendingApproval,
         memoryId: savedMemory?.id ?? null,
         supersededMemoryId,
+        emotion: savedAffect?.emotion ?? null,
+        opinionTopic: savedOpinion?.topicKey ?? null,
+        relationshipUpdates: savedRelationships.map((r) => ({
+          targetId: r.targetId,
+          archetype: r.dynamic?.archetype ?? null,
+          trust: r.trust,
+          affinity: r.affinity,
+        })),
         dialecticalMove: dialecticalMove?.id ?? null,
         ...(isTachosDc
           ? {

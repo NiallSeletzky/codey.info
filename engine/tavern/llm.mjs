@@ -8,7 +8,7 @@ import {
   buildEveMockTurn,
   formatDialecticalSnapshotForPrompt,
 } from './dialectic.mjs';
-import { formatPsycheForPrompt } from './psyche.mjs';
+import { formatPsycheForPrompt, formatRelationshipsForPrompt } from './psyche.mjs';
 
 export class LlmProviderError extends Error {
   constructor(code, status = null) {
@@ -113,14 +113,7 @@ export function buildCharacterPrompts({
         )
         .join('\n')
     : '- (no prior conversation memories recalled)';
-  const relBlock = relationships.length
-    ? relationships
-        .map(
-          (r) =>
-            `- ${r.targetName} (${r.targetId}): trust=${r.trust}, affinity=${r.affinity}${r.note ? ` — ${r.note}` : ''}`
-        )
-        .join('\n')
-    : '- (no established relationships with thread participants yet)';
+  const relBlock = formatRelationshipsForPrompt(relationships);
 
   const postBlock = posts
     .map(
