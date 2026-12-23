@@ -773,6 +773,91 @@
     head.append(sigil, headCopy);
     inspectorEl.append(head);
 
+    // Live Emotional State (3D Affect)
+    if (seat.affect && typeof seat.affect === 'object') {
+      const affectSection = make('div', 'rt-psyche-block');
+      affectSection.append(make('h4', 'rt-insp-subhead', 'Live Emotional State'));
+      const metrics = make('div', 'rt-psyche-metrics');
+      const vNum = Number(seat.affect.valence) || 0;
+      const vSign = vNum >= 0 ? `+${vNum.toFixed(2)}` : vNum.toFixed(2);
+      const aPct = Math.round(Math.max(0, Math.min(1, Number(seat.affect.arousal) || 0)) * 100);
+      const dPct = Math.round(Math.max(0, Math.min(1, Number(seat.affect.dominance) || 0)) * 100);
+      metrics.append(
+        make('span', 'rt-pill mood', seat.affect.emotion || seat.mood || 'observant'),
+        make('span', 'rt-pill', `valence ${vSign}`),
+        make('span', 'rt-pill', `energy ${aPct}%`),
+        make('span', 'rt-pill', `poise ${dPct}%`)
+      );
+      affectSection.append(metrics);
+      if (seat.affect.triggerText) {
+        affectSection.append(make('p', 'rt-insp-note', `Latest trigger: ${seat.affect.triggerText}`));
+      }
+      inspectorEl.append(affectSection);
+    }
+
+    // Held Opinions & Conviction
+    const opinions = Array.isArray(seat.opinions) ? seat.opinions : [];
+    const opSection = make('div', 'rt-psyche-block');
+    opSection.append(make('h4', 'rt-insp-subhead', 'Held Opinions'));
+    if (opinions.length === 0) {
+      opSection.append(
+        make('p', 'rt-insp-note', 'Listening on phpBB threads to form cited, evolving stances.')
+      );
+    } else {
+      const opList = make('ul', 'rt-opinion-list');
+      for (const op of opinions.slice(0, 4)) {
+        const li = make('li', 'rt-opinion-card');
+        const opHead = make('div', 'rt-opinion-head');
+        const pol = Number(op.polarity) || 0;
+        const polLabel =
+          pol >= 0.45
+            ? 'strongly favours'
+            : pol >= 0.15
+              ? 'leans positive'
+              : pol <= -0.45
+                ? 'strongly opposes'
+                : pol <= -0.15
+                  ? 'sceptical'
+                  : 'nuanced';
+        const polTone = pol >= 0.15 ? 'pos' : pol <= -0.15 ? 'neg' : 'neu';
+        const convPct = Math.round(Math.max(0, Math.min(1, Number(op.conviction) || 0.5)) * 100);
+        const revTag = op.revisionCount > 0 ? ` · revised ${op.revisionCount}x` : '';
+        opHead.append(
+          make('strong', 'rt-opinion-topic', op.topicLabel || 'Topic'),
+          make('span', `rt-polarity-badge rt-polarity-${polTone}`, `${polLabel} · ${convPct}%${revTag}`)
+        );
+        li.append(opHead, make('p', 'rt-opinion-stance', op.stance || ''));
+        opList.append(li);
+      }
+      opSection.append(opList);
+    }
+    inspectorEl.append(opSection);
+
+    // Social Dynamics (Allies & Rivals)
+    const rels = Array.isArray(seat.relationships) ? seat.relationships : [];
+    if (rels.length > 0) {
+      const relSection = make('div', 'rt-psyche-block');
+      relSection.append(make('h4', 'rt-insp-subhead', 'Social Dynamics (Allies & Rivals)'));
+      const relList = make('ul', 'rt-rel-list');
+      for (const rel of rels.slice(0, 5)) {
+        const li = make('li', 'rt-rel-chip');
+        const dynLabel = (rel.dynamic && rel.dynamic.label) || 'acquaintance';
+        const arch = (rel.dynamic && rel.dynamic.archetype) || 'acquaintance';
+        const top = make('div', 'rt-opinion-head');
+        top.append(
+          make('strong', '', rel.targetName || rel.targetId || 'Regular'),
+          make('span', `rt-polarity-badge rt-arch-${arch.replace(/[^a-z0-9_-]/g, '')}`, dynLabel)
+        );
+        li.append(top);
+        if (rel.note) {
+          li.append(make('p', 'rt-opinion-stance', rel.note));
+        }
+        relList.append(li);
+      }
+      relSection.append(relList);
+      inspectorEl.append(relSection);
+    }
+
     // Trait bars comparing current vs baseline
     const traitSection = make('div');
     traitSection.append(

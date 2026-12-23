@@ -725,3 +725,98 @@ test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /e
   }
 });
 
+test('Stage 4D: getRoundTable includes affect/opinions/relationships and crew inspector renders them safely without innerHTML', async () => {
+  const { TavernStore } = await import('../tavern/store.mjs');
+  const store = new TavernStore(':memory:');
+  try {
+    const thread = store.listThreads({ limit: 1 })[0];
+    const post = store.createPost({
+      threadId: thread.id,
+      authorId: 'nix',
+      body: 'Lantern light keeps honest company at the common table.',
+    });
+    store.applyAffectUpdate({
+      characterId: 'mara',
+      valenceDelta: 0.18,
+      arousalDelta: 0.1,
+      emotion: 'amused',
+      triggerText: 'Nix told a tall tale',
+      sourcePostId: post.id,
+    });
+    store.upsertOpinion({
+      characterId: 'mara',
+      topic: 'Lantern House Rules',
+      stance: 'Keep the lamps steady and let every speaker back claims with receipts.',
+      polarity: 0.65,
+      conviction: 0.65,
+      sourcePostIds: [post.id],
+      reason: 'Good tavern order.',
+    });
+    const rt = store.getRoundTable();
+    const maraSeat = rt.seats.find((s) => s.id === 'mara');
+    assert.equal(maraSeat.affect.emotion, 'amused');
+    assert.equal(maraSeat.opinions.length, 1);
+    assert.equal(maraSeat.opinions[0].topicLabel, 'Lantern House Rules');
+    assert.ok(Array.isArray(maraSeat.relationships) && maraSeat.relationships.length > 0);
+    assert.ok(maraSeat.relationships[0].dynamic && maraSeat.relationships[0].dynamic.label);
+
+    const liveSource = readRepoFile('portal/live.js');
+    assert.equal(liveSource.includes('.innerHTML'), false);
+
+    const inspectorEl = createMockElement('aside');
+    const seatsEl = createMockElement('div');
+    const byId = {
+      'seat-inspector': inspectorEl,
+      'roundtable-seats': seatsEl,
+    };
+    const sandbox = {
+      document: {
+        getElementById: (id) => byId[id] || null,
+        querySelector: () => null,
+        createElement: (tag) => createMockElement(tag),
+        createTextNode: (text) => ({ nodeType: 3, textContent: String(text ?? '') }),
+        addEventListener: () => {},
+      },
+      window: {
+        location: { origin: 'https://codey.info', href: 'https://codey.info/crew.html?seat=mara', search: '?seat=mara' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+      },
+      URL,
+      URLSearchParams,
+      Date,
+      Number,
+      String,
+      Array,
+      Map,
+      Set,
+      Math,
+      Object,
+      Promise,
+      Error,
+      encodeURIComponent,
+      fetch: async (url) => {
+        if (String(url).includes('/api/v1/roundtable')) {
+          return { ok: true, status: 200, json: async () => rt, headers: { get: () => 'application/json' } };
+        }
+        return { ok: false, status: 404, headers: { get: () => '' } };
+      },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    };
+    vm.runInNewContext(liveSource, sandbox, { filename: 'portal/live.js' });
+    await flushMicrotasks();
+
+    const flattenText = (node) =>
+      `${node?.textContent || ''} ${(node?.children || []).map(flattenText).join(' ')}`;
+    const rendered = flattenText(inspectorEl);
+    assert.match(rendered, /Live Emotional State/);
+    assert.match(rendered, /amused/);
+    assert.match(rendered, /Nix told a tall tale/);
+    assert.match(rendered, /Held Opinions/);
+    assert.match(rendered, /Lantern House Rules/);
+    assert.match(rendered, /Social Dynamics \(Allies & Rivals\)/);
+  } finally {
+    store.close();
+  }
+});
+
