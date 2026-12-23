@@ -378,6 +378,19 @@ export class TavernStore {
         created_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS vault_lore_chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_id TEXT NOT NULL,
+        doc_name TEXT NOT NULL,
+        scope TEXT NOT NULL CHECK(scope IN ('world_lore', 'journal')),
+        character_id TEXT,
+        chunk_index INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(doc_id, chunk_index)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_threads_board_updated ON threads(board_slug, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_posts_author_created ON posts(author_id, created_at DESC);
@@ -386,6 +399,7 @@ export class TavernStore {
       CREATE INDEX IF NOT EXISTS idx_emotion_events_char ON emotion_events(character_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_opinions_char_updated ON character_opinions(character_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_opinion_history_char ON opinion_history(character_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_vault_lore_scope_char ON vault_lore_chunks(scope, character_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_board_topic ON external_posts(board_id, topic_id, post_id DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_tavern_post ON external_posts(tavern_post_id);
       CREATE INDEX IF NOT EXISTS idx_external_posts_created ON external_posts(created_at DESC, id DESC);
@@ -2471,6 +2485,111 @@ export class TavernStore {
     };
   }
 
+  replaceVaultDocChunks({
+    docId,
+    docName,
+    scope = 'world_lore',
+    characterId = null,
+    chunks = [],
+    nowMs = Date.now(),
+  }) {
+    const cleanDocId = String(docId || '').trim();
+    const cleanDocName = String(docName || '').trim().slice(0, 180);
+    const cleanScope = scope === 'journal' ? 'journal' : 'world_lore';
+    if (!cleanDocId || !cleanDocName) {
+      throw new TavernStoreError('invalid_vault_doc', 'Vault docId and docName are required', 400);
+    }
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM vault_lore_chunks WHERE doc_id = ?').run(cleanDocId);
+      const insert = this.db.prepare(`
+        INSERT INTO vault_lore_chunks (
+          doc_id, doc_name, scope, character_id, chunk_index, content, content_hash, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      let count = 0;
+      for (let i = 0; i < chunks.length; i += 1) {
+        const piece = String(chunks[i] || '').trim();
+        if (!piece) continue;
+        const hash = crypto.createHash('sha256').update(piece, 'utf8').digest('hex').slice(0, 16);
+        insert.run(cleanDocId, cleanDocName, cleanScope, characterId || null, i, piece, hash, nowMs);
+        count += 1;
+      }
+      this.db.exec('COMMIT');
+      return { docId: cleanDocId, docName: cleanDocName, chunksStored: count };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  searchVaultLore({ queryText = '', characterId = null, scope = null, limit = 5 } = {}) {
+    const safeLimit = safeInt(limit, 5, 1, 20);
+    const where = [];
+    const params = [];
+    if (scope === 'world_lore' || scope === 'journal') {
+      where.push('scope = ?');
+      params.push(scope);
+    }
+    if (characterId) {
+      where.push('(character_id IS NULL OR character_id = ?)');
+      params.push(characterId);
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM vault_lore_chunks ${whereSql} ORDER BY updated_at DESC, chunk_index ASC LIMIT 200`)
+      .all(...params);
+    const tokens = String(queryText || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    const scored = rows.map((row) => {
+      const hay = `${row.doc_name} ${row.content}`.toLowerCase();
+      let score = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += 1;
+      }
+      return {
+        id: row.id,
+        docId: row.doc_id,
+        docName: row.doc_name,
+        scope: row.scope,
+        characterId: row.character_id,
+        chunkIndex: row.chunk_index,
+        content: row.content,
+        updatedAt: row.updated_at,
+        score,
+      };
+    });
+    if (tokens.length > 0) {
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.updatedAt - a.updatedAt;
+      });
+      return scored.filter((r) => r.score > 0).slice(0, safeLimit);
+    }
+    return scored.slice(0, safeLimit);
+  }
+
+  getVaultStats() {
+    const row = this.db
+      .prepare(`
+        SELECT
+          COUNT(DISTINCT doc_id) AS documents,
+          COUNT(*) AS chunks,
+          SUM(CASE WHEN scope = 'world_lore' THEN 1 ELSE 0 END) AS lore_chunks,
+          SUM(CASE WHEN scope = 'journal' THEN 1 ELSE 0 END) AS journal_chunks
+        FROM vault_lore_chunks
+      `)
+      .get();
+    return {
+      documents: Number(row?.documents || 0),
+      chunks: Number(row?.chunks || 0),
+      loreChunks: Number(row?.lore_chunks || 0),
+      journalChunks: Number(row?.journal_chunks || 0),
+    };
+  }
+
   getStats() {
     const counts = this.db
       .prepare(`
@@ -2483,6 +2602,9 @@ export class TavernStore {
           (SELECT COUNT(*) FROM characters WHERE kind = 'human') AS humans,
           (SELECT COUNT(*) FROM memories WHERE kind != 'lore' AND status = 'active') AS memories,
           (SELECT COUNT(*) FROM trait_history) AS trait_evolutions,
+          (SELECT COUNT(*) FROM character_opinions) AS opinions,
+          (SELECT COUNT(*) FROM emotion_events) AS emotion_events,
+          (SELECT COUNT(*) FROM vault_lore_chunks) AS vault_lore_chunks,
           (SELECT COUNT(*) FROM mcp_servers WHERE status = 'connected') AS connected_mcp_servers
       `)
       .get();
@@ -2495,6 +2617,9 @@ export class TavernStore {
       humans: counts.humans,
       memories: counts.memories,
       traitEvolutions: counts.trait_evolutions,
+      opinions: counts.opinions,
+      emotionEvents: counts.emotion_events,
+      vaultLoreChunks: counts.vault_lore_chunks,
       connectedMcpServers: counts.connected_mcp_servers,
     };
   }
