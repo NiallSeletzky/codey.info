@@ -125,6 +125,8 @@ export async function runTavernRound({
     const relevantRelationships = fullSpeaker.relationships.filter((r) =>
       participantIds.has(r.targetId)
     );
+    const speakerAffect = store.getCharacterAffect(speaker.id);
+    const relevantOpinions = store.listCharacterOpinions(speaker.id, { queryText, limit: 6 });
 
     const isEve = speaker.id === 'eve';
     const dialecticalSnapshot = isEve
@@ -144,6 +146,8 @@ export async function runTavernRound({
       memories,
       lore,
       relationships: relevantRelationships,
+      affect: speakerAffect,
+      opinions: relevantOpinions,
       dialecticalSnapshot,
       dialecticalMove,
     });
@@ -157,11 +161,13 @@ export async function runTavernRound({
       dialecticalMove: dialecticalMove?.id ?? null,
       traitEvolution: null,
       mood: fullSpeaker.mood,
+      affect: speakerAffect,
+      opinion: null,
       relationshipUpdates: [],
     };
 
+    const latestPost = recentPosts[recentPosts.length - 1] || null;
     if (turnResult.reply !== null) {
-      const latestPost = recentPosts[recentPosts.length - 1];
       outcome.post = store.createPost({
         threadId: thread.id,
         authorId: speaker.id,
@@ -171,11 +177,43 @@ export async function runTavernRound({
       });
     }
 
-    if (turnResult.mood) {
+    if (turnResult.emotionShift) {
+      try {
+        const updatedAffect = store.applyAffectUpdate({
+          characterId: speaker.id,
+          valenceDelta: turnResult.emotionShift.valenceDelta,
+          arousalDelta: turnResult.emotionShift.arousalDelta,
+          dominanceDelta: turnResult.emotionShift.dominanceDelta,
+          emotion: turnResult.emotionShift.emotion || turnResult.mood || '',
+          triggerText: turnResult.emotionShift.trigger || `Thread #${thread.id}: ${thread.title}`,
+          sourcePostId: latestPost ? latestPost.id : null,
+        });
+        outcome.affect = updatedAffect;
+        outcome.mood = updatedAffect.emotion;
+      } catch {
+        // Ignore malformed affect update.
+      }
+    } else if (turnResult.mood) {
       try {
         outcome.mood = store.updateMood(speaker.id, turnResult.mood);
       } catch {
         // Ignore invalid mood token.
+      }
+    }
+
+    if (turnResult.opinionUpdate) {
+      try {
+        outcome.opinion = store.upsertOpinion({
+          characterId: speaker.id,
+          topic: turnResult.opinionUpdate.topic,
+          stance: turnResult.opinionUpdate.stance,
+          polarity: turnResult.opinionUpdate.polarity,
+          conviction: turnResult.opinionUpdate.conviction,
+          sourcePostIds: turnResult.opinionUpdate.sourcePostIds,
+          reason: turnResult.opinionUpdate.reason || `Formed during thread #${thread.id}`,
+        });
+      } catch {
+        // Unsourced or invalid opinion update is safely skipped.
       }
     }
 
@@ -249,6 +287,7 @@ export async function runTavernRound({
     speakers: turns.map((t) => t.characterId),
     postsCreated: turns.filter((t) => t.post).length,
     memoriesCreated: turns.filter((t) => t.memory).length,
+    opinionsUpdated: turns.filter((t) => t.opinion).length,
   });
 
   return {
