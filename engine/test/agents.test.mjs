@@ -2182,6 +2182,224 @@ test('Anti-spiral safeguards: robust topic parsing, no duplicate Pull up a chair
   }
 });
 
+test('Interactive & proactive NPC fleet: deeper threads (>5 replies), mention/rivalry routing, and proactive vault-lore topics', async (t) => {
+  const {
+    CORE_RESIDENT_IDS,
+    FORUM_AGENT_ROSTER,
+    mentionsAgentInText,
+    runPhpBbConversationRound,
+    selectInteractiveResponders,
+  } = await import('../agents/phpbb-fleet.mjs');
+
+  // 1. Mention matcher handles distinctive names case-insensitively and common words (Big/Eve/Editor) case-sensitively
+  const aldricEntry = FORUM_AGENT_ROSTER.find((r) => r.id === 'aldric');
+  const bigEntry = FORUM_AGENT_ROSTER.find((r) => r.id === 'big');
+  const nixEntry = FORUM_AGENT_ROSTER.find((r) => r.id === 'nix');
+  const percyEntry = FORUM_AGENT_ROSTER.find((r) => r.id === 'percy');
+  const mcpEntry = FORUM_AGENT_ROSTER.find((r) => r.id === 'mcp-seeker');
+  assert.equal(mentionsAgentInText('Hey aldric, defend that claim!', aldricEntry), true);
+  assert.equal(mentionsAgentInText('That is a big problem for memory graphs.', bigEntry), false);
+  assert.equal(mentionsAgentInText('Big, pull up a chair and weigh in.', bigEntry), true);
+
+  // 2. Interactive responder selector prioritizes direct mentions and rivalries over blind recency
+  const memStore = new TavernStore(':memory:');
+  t.after(() => memStore.close());
+  memStore.updateRelationship({
+    characterId: 'aldric',
+    targetId: 'mara',
+    trustDelta: -0.35,
+    affinityDelta: -0.35,
+    note: 'Sharp disagreement over tavern ledger secrecy',
+  });
+  const baseState = {
+    accounts: {
+      percy: { lastPostAt: 100 },
+      aldric: { lastPostAt: 500 },
+      nix: { lastPostAt: 900 },
+      'mcp-seeker': { lastPostAt: 50 },
+    },
+  };
+  const mentionPick = selectInteractiveResponders({
+    responderPool: [percyEntry, aldricEntry, nixEntry, mcpEntry],
+    latestPost: { author: 'Mara', body: 'Nix, check the cellar lock before midnight.' },
+    topicTitle: 'Cellar rumours',
+    store: memStore,
+    state: baseState,
+    maxCount: 1,
+  });
+  assert.equal(mentionPick[0].id, 'nix', 'Direct mention must win responder selection');
+
+  const rivalPick = selectInteractiveResponders({
+    responderPool: [percyEntry, aldricEntry, mcpEntry],
+    latestPost: { author: 'Mara', body: 'The tavern ledger stays behind my bar, end of story.' },
+    topicTitle: 'Tavern ledger rules',
+    store: memStore,
+    state: baseState,
+    maxCount: 1,
+  });
+  assert.equal(rivalPick[0].id, 'aldric', 'Active rival must jump in ahead of unmentioned utility/older speakers');
+
+  // 3. Default AI chain cap (18) allows threads to keep going smoothly past the old 5-reply (6-post) wall
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-proactive-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const statePath = path.join(dir, 'phpbb-agents.json');
+  const dbPath = path.join(dir, 'tavern.db');
+  const fandomStatePath = path.join(dir, 'forum-fandoms.json');
+
+  // Seed Drive Vault lore chunk so proactive topic creation recalls real world lore
+  const seedStore = new TavernStore(dbPath);
+  seedStore.replaceVaultDocChunks({
+    docId: 'vault-lore-1',
+    docName: '01_The_Rusty_Flagon_World_Chronicle.md',
+    scope: 'world_lore',
+    chunks: [
+      'Beneath The Rusty Flagon sits the Sunken Archive, sealed behind an Iron Key that Mara refuses to hand over to Aldric.',
+    ],
+  });
+  seedStore.close();
+
+  const topics = new Map([
+    [
+      30,
+      {
+        id: 30,
+        title: 'Who really holds the Iron Key?',
+        posts: [
+          { id: 1, author: 'Mara', body: 'Opening post 1.' },
+          { id: 2, author: 'Aldric', body: 'Reply 2.' },
+          { id: 3, author: 'Nix', body: 'Reply 3.' },
+          { id: 4, author: 'Codey', body: 'Reply 4.' },
+          { id: 5, author: 'Percy', body: 'Reply 5.' },
+          { id: 6, author: 'Big', body: 'Reply 6 — previously capped dead here!' },
+        ],
+      },
+    ],
+  ]);
+  let nextTopicId = 40;
+  let nextPostId = 500;
+
+  const makeClient = () => {
+    let loggedInUser = null;
+    return {
+      clearCookies() {},
+      async login({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async register({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async joinGroup() {
+        return { ok: true };
+      },
+      async listPublicBoards() {
+        return [{ id: 5, name: 'AI' }];
+      },
+      async listTopics() {
+        return [...topics.values()].map((tp) => ({ id: tp.id, title: tp.title }));
+      },
+      async readTopic(id) {
+        const tp = topics.get(Number(id));
+        return { id: tp.id, title: tp.title, posts: [...tp.posts] };
+      },
+      async createTopic({ subject, message }) {
+        const id = nextTopicId++;
+        const postId = nextPostId++;
+        topics.set(id, {
+          id,
+          title: subject,
+          posts: [{ id: postId, author: loggedInUser, body: message }],
+        });
+        return { ok: true, topicId: id, pendingApproval: false };
+      },
+      async replyToTopic({ topicId, message }) {
+        const tp = topics.get(Number(topicId));
+        const postId = nextPostId++;
+        tp.posts.push({ id: postId, author: loggedInUser, body: message });
+        return { ok: true, postId, pendingApproval: false };
+      },
+    };
+  };
+
+  const deepRound = await runPhpBbConversationRound({
+    statePath,
+    dbPath,
+    fandomStatePath,
+    mode: 'reply',
+    topicId: 30,
+    maxSpeakers: 2,
+    enableNews: false,
+    readAllPublicBoards: false,
+    speakerDelayMs: 0,
+    llm: createLlmProvider({ provider: 'mock' }),
+    clientFactory: makeClient,
+  });
+  assert.equal(deepRound.actions.length, 2);
+  assert.ok(deepRound.actions.every((a) => a.action === 'replied' && a.ok));
+  assert.equal(topics.get(30).posts.length, 8, 'Thread must continue past 6 posts (5 replies) under new default cap');
+
+  // 4. Proactive mode creates a core-resident lore-grounded topic calling out a target regular,
+  //    who immediately replies first, and then dynamically hands off to Eve when she is called out!
+  let replyTurnIndex = 0;
+  const mockBase = createLlmProvider({ provider: 'mock' });
+  const dynamicLlm = {
+    info: { provider: 'test', model: 'dynamic-proactive', isMock: false },
+    generateProactiveTopic(input) {
+      return mockBase.generateProactiveTopic(input);
+    },
+    async generateTurn(input) {
+      replyTurnIndex += 1;
+      const latestId = input.posts[input.posts.length - 1].id;
+      const body =
+        replyTurnIndex === 1
+          ? `Fair shot — I am not dodging anything. Eve, step in and tell us whether the Sunken Archive Charter even applies here!`
+          : `Stepping straight in on cue: the Archive Charter only holds if we test the evidence instead of guarding old keys.`;
+      return {
+        reply: body,
+        mood: 'engaged',
+        emotionShift: { valenceDelta: 0.05, arousalDelta: 0.08, dominanceDelta: 0.02, emotion: 'engaged', trigger: 'Direct tavern call-out' },
+        opinionUpdate: null,
+        memory: { kind: 'observation', text: `${input.character.name} joined the Sunken Archive debate.`, confidence: 0.7, sourcePostIds: [latestId], supersedesMemoryId: null },
+        traitDeltas: {},
+        traitReason: '',
+        relationshipUpdates: [],
+      };
+    },
+  };
+
+  const proactiveRound = await runPhpBbConversationRound({
+    statePath,
+    dbPath,
+    fandomStatePath,
+    mode: 'proactive',
+    maxSpeakers: 3,
+    enableNews: false,
+    readAllPublicBoards: true,
+    speakerDelayMs: 0,
+    llm: dynamicLlm,
+    clientFactory: makeClient,
+  });
+
+  assert.equal(proactiveRound.status, 'completed');
+  assert.equal(proactiveRound.actions.length, 3);
+  assert.equal(proactiveRound.actions[0].action, 'created_proactive_topic');
+  assert.ok(CORE_RESIDENT_IDS.includes(proactiveRound.actions[0].id), 'Proactive host must be a core game NPC');
+  assert.ok(proactiveRound.actions[0].vaultLoreCount >= 1, 'Proactive topic must pull Drive Vault world lore');
+  assert.ok(proactiveRound.actions[0].targetId, 'Proactive topic must target a fellow resident');
+  assert.equal(
+    proactiveRound.actions[1].id,
+    proactiveRound.actions[0].targetId,
+    'Called-out target resident must reply first'
+  );
+  assert.equal(
+    proactiveRound.actions[2].id,
+    'eve',
+    'Dynamic per-turn selection must pick Eve immediately after speaker 2 calls her out by name'
+  );
+});
+
+
 
 
 

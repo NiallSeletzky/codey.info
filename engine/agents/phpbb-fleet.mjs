@@ -153,6 +153,144 @@ export const FORUM_AGENT_ROSTER = Object.freeze([
   },
 ]);
 
+export const CORE_RESIDENT_IDS = Object.freeze([
+  'mara',
+  'aldric',
+  'nix',
+  'codey',
+  'percy',
+  'big',
+  'editor',
+  'eve',
+]);
+
+const CORE_RESIDENT_SET = new Set(CORE_RESIDENT_IDS);
+const SPECIALIST_VISITOR_IDS = new Set(['mcp-seeker', 'tachos-dc']);
+const CASE_SENSITIVE_NAME_IDS = new Set(['big', 'editor', 'eve']);
+
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function resolveAuthorIdFromName(authorName, state = null) {
+  const low = String(authorName || '').trim().toLowerCase();
+  if (!low) return null;
+  if (state?.accounts && typeof state.accounts === 'object') {
+    for (const [id, acc] of Object.entries(state.accounts)) {
+      if (acc?.username && String(acc.username).toLowerCase() === low) return id;
+    }
+  }
+  for (const entry of FORUM_AGENT_ROSTER) {
+    const uname = entry.username.toLowerCase();
+    const idLow = entry.id.toLowerCase();
+    if (low === uname || low === idLow || low.startsWith(`${uname}_`) || low.startsWith(`${idLow}_`)) {
+      return entry.id;
+    }
+  }
+  return null;
+}
+
+export function mentionsAgentInText(text, entry, state = null) {
+  const raw = String(text || '');
+  if (!raw || !entry) return false;
+  const canonical = String(entry.username || '').trim();
+  const isCaseSensitive = CASE_SENSITIVE_NAME_IDS.has(entry.id);
+  const savedName = String(state?.accounts?.[entry.id]?.username || '').trim();
+  if (savedName) {
+    const savedNeedsCase = isCaseSensitive && savedName.toLowerCase() === canonical.toLowerCase();
+    const savedRegex = new RegExp(`\\b${escapeRegExp(savedName)}\\b`, savedNeedsCase ? '' : 'i');
+    if (savedRegex.test(raw)) return true;
+  }
+  if (!canonical) return false;
+  if (isCaseSensitive) {
+    return (
+      new RegExp(`\\b${escapeRegExp(canonical)}\\b`).test(raw) ||
+      new RegExp(`@${escapeRegExp(canonical)}\\b`, 'i').test(raw)
+    );
+  }
+  if (new RegExp(`\\b${escapeRegExp(canonical)}\\b`, 'i').test(raw)) {
+    return true;
+  }
+  const baseShort = canonical.replace(/AI$/, '');
+  if (baseShort.length >= 4 && baseShort !== canonical) {
+    return new RegExp(`\\b${escapeRegExp(baseShort)}\\b`, 'i').test(raw);
+  }
+  return false;
+}
+
+export function selectInteractiveResponders({
+  responderPool = [],
+  latestPost = null,
+  topicTitle = '',
+  store = null,
+  state = { accounts: {} },
+  maxCount = 1,
+} = {}) {
+  if (!Array.isArray(responderPool) || responderPool.length === 0 || maxCount <= 0) return [];
+  const lastAuthorRaw = String(latestPost?.author || '').trim().toLowerCase();
+  const lastAuthorId = latestPost ? resolveAuthorIdFromName(latestPost.author, state) : null;
+  const latestBody = String(latestPost?.body || '');
+  const queryText = `${topicTitle || ''} ${latestBody}`.trim();
+
+  const scored = responderPool.map((entry) => {
+    const savedUser = String(state?.accounts?.[entry.id]?.username || entry.username).toLowerCase();
+    const isLastSpeaker = Boolean(
+      lastAuthorRaw && (lastAuthorRaw === savedUser || lastAuthorId === entry.id)
+    );
+    let score = 0;
+    if (isLastSpeaker) score -= 1000;
+
+    if (latestBody && mentionsAgentInText(latestBody, entry, state)) {
+      score += 100;
+    }
+    if (
+      entry.id === 'tachos-dc' &&
+      latestBody &&
+      isTachosQuestionOrMention(latestBody, topicTitle).directMention
+    ) {
+      score += 60;
+    }
+
+    if (store && lastAuthorId && lastAuthorId !== entry.id) {
+      try {
+        const ch = store.getCharacter(entry.id);
+        const rel = ch?.relationships?.find((r) => r.targetId === lastAuthorId);
+        const archetype = rel?.dynamic?.archetype || '';
+        if (['rival', 'respected_rival', 'playful_foil', 'wary'].includes(archetype)) {
+          score += 35;
+        } else if (['confidant', 'trusted_ally'].includes(archetype)) {
+          score += 20;
+        }
+      } catch {
+        // Ignore lookup error
+      }
+    }
+
+    if (store && queryText && typeof store.listCharacterOpinions === 'function') {
+      try {
+        const ops = store.listCharacterOpinions(entry.id, { queryText, limit: 2 });
+        if (ops.length > 0) {
+          score += 15 + Math.round((Number(ops[0].conviction) || 0.5) * 15);
+        }
+      } catch {
+        // Ignore opinion lookup error
+      }
+    }
+
+    if (CORE_RESIDENT_SET.has(entry.id)) {
+      score += 15;
+    } else if (SPECIALIST_VISITOR_IDS.has(entry.id)) {
+      score -= 15;
+    }
+
+    const lastPostAt = Number(state?.accounts?.[entry.id]?.lastPostAt || 0);
+    return { entry, score, lastPostAt };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.lastPostAt - b.lastPostAt);
+  return scored.slice(0, maxCount).map((item) => item.entry);
+}
+
 function loadState(statePath) {
   try {
     if (fs.existsSync(statePath)) {
@@ -706,6 +844,7 @@ export async function ingestPublicForumBoards({
           lastAuthor: String(lastPost?.author || ''),
           lastBody: String(lastPost?.body || ''),
           postCount: liveTopic.posts.length,
+          trailingAiPosts: countTrailingAiPosts(liveTopic.posts),
         });
       }
 
@@ -833,10 +972,12 @@ export async function runPhpBbConversationRound({
   fandomStatePath = process.env.FORUM_FANDOM_STATE_PATH ||
     path.join(path.dirname(statePath), 'forum-fandoms.json'),
   agentIds = null,
-  maxSpeakers = Number(process.env.FORUM_MAX_SPEAKERS || 2),
+  maxSpeakers = Number(process.env.FORUM_MAX_SPEAKERS || 3),
   topicId = null,
   mode = process.env.FORUM_MODE || 'auto',
-  newsTopicIntervalHours = Number(process.env.FORUM_NEWS_INTERVAL_HOURS ?? 10),
+  newsTopicIntervalHours = Number(process.env.FORUM_NEWS_INTERVAL_HOURS ?? 6),
+  proactiveTopicIntervalHours = Number(process.env.FORUM_PROACTIVE_TOPIC_INTERVAL_HOURS ?? 6),
+  enableProactiveTopics = process.env.FORUM_ENABLE_PROACTIVE_TOPICS !== 'false',
   enableNews = process.env.FORUM_ENABLE_NEWS !== 'false',
   alwaysFetchX = process.env.FORUM_ALWAYS_FETCH_X === 'true',
   readAllPublicBoards = process.env.FORUM_READ_ALL_PUBLIC_BOARDS !== 'false',
@@ -850,7 +991,7 @@ export async function runPhpBbConversationRound({
   llm = null,
   speakerDelayMs = Number(process.env.FORUM_SPEAKER_DELAY_MS ?? 4000),
   allowSeedTopic = process.env.FORUM_ALLOW_SEED_TOPIC === 'true',
-  maxConsecutiveAiPosts = Number(process.env.FORUM_MAX_CONSECUTIVE_AI_POSTS ?? 6),
+  maxConsecutiveAiPosts = Number(process.env.FORUM_MAX_CONSECUTIVE_AI_POSTS ?? 18),
   minRunIntervalMs = 0,
   allowMockPosting = true,
   lockPath = `${statePath}.lock`,
@@ -906,23 +1047,25 @@ export async function runPhpBbConversationRound({
   const cappedSpeakers = Math.min(Math.max(Number(maxSpeakers) || 1, 1), 4);
   const effectiveAiChainCap = Number.isFinite(Number(maxConsecutiveAiPosts))
     ? Math.max(0, Number(maxConsecutiveAiPosts))
-    : 6;
+    : 18;
   const isMcpSeekMode =
     normalizedMode === 'mcp-seek' || normalizedMode === 'mcp' || normalizedMode === 'seeker';
   const isTachosMode =
     normalizedMode === 'tachos' || normalizedMode === 'tachos-dc' || normalizedMode === 'tachosdc';
+  const isProactiveMode = normalizedMode === 'proactive' || normalizedMode === 'npc-topic';
+  // Keep McpSeeker and tachosDC opt-in during default auto rounds so the 8 Rusty Flagon game NPCs own the forum.
   const resolvedEnableMcpSeek =
     enableMcpSeek !== undefined
       ? Boolean(enableMcpSeek)
       : isMcpSeekMode ||
         mcpSeeker !== runMcpSeekerCycle ||
-        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_MCP_SEEK !== 'false');
+        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_MCP_SEEK === 'true');
   const resolvedEnableTachos =
     enableTachos !== undefined
       ? Boolean(enableTachos)
       : isTachosMode ||
         tachosDigestFetcher !== fetchTachosDigest ||
-        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_TACHOS !== 'false');
+        (enableNews && newsFetcher === fetchNewsDigest && process.env.FORUM_ENABLE_TACHOS === 'true');
   const resolvedEnableTachosKnowledge =
     enableTachos !== undefined
       ? Boolean(enableTachos)
@@ -932,17 +1075,33 @@ export async function runPhpBbConversationRound({
 
   let activeTopicId = topicId ? Number(topicId) : null;
   const intervalMs = Math.max(0, Number(newsTopicIntervalHours) || 0) * 3600_000;
+  const proactiveIntervalMs = Math.max(0, Number(proactiveTopicIntervalHours) || 0) * 3600_000;
+  const lastAnyTopicAt = Math.max(
+    Number(fandomState.lastNewsTopicAt || 0),
+    Number(fandomState.lastProactiveTopicAt || 0)
+  );
   const newsDue = Date.now() - (fandomState.lastNewsTopicAt || 0) >= intervalMs;
+  const proactiveDue = Date.now() - lastAnyTopicAt >= proactiveIntervalMs;
+  const preferProactiveThisRound =
+    normalizedMode === 'auto' &&
+    enableProactiveTopics &&
+    enableNews &&
+    !(Array.isArray(agentIds) && agentIds.length > 0) &&
+    !activeTopicId &&
+    proactiveDue &&
+    fandomState.lastTopicKind !== 'proactive';
 
   // Credit-saver: only hit paid X API v2 when opening a fresh general news topic (or explicitly forced).
   const shouldQueryX =
     alwaysFetchX ||
     (!isMcpSeekMode &&
       !isTachosMode &&
+      !isProactiveMode &&
+      !preferProactiveThisRound &&
       (normalizedMode === 'new-topic' || (normalizedMode === 'auto' && !activeTopicId && newsDue)));
 
   let newsDigest = { sources: [], items: [] };
-  if (enableNews && !isMcpSeekMode && !isTachosMode) {
+  if (enableNews && !isMcpSeekMode && !isTachosMode && !isProactiveMode) {
     try {
       const fetched = await newsFetcher({
         includeX: shouldQueryX,
@@ -962,6 +1121,7 @@ export async function runPhpBbConversationRound({
   const shouldRunMcpSeeker =
     resolvedEnableMcpSeek &&
     !isTachosMode &&
+    !isProactiveMode &&
     (isMcpSeekMode ||
       normalizedMode === 'new-topic' ||
       (normalizedMode === 'auto' && !activeTopicId && newsDue));
@@ -991,6 +1151,7 @@ export async function runPhpBbConversationRound({
   const shouldRunTachosDigest =
     resolvedEnableTachos &&
     !isMcpSeekMode &&
+    !isProactiveMode &&
     (isTachosMode ||
       normalizedMode === 'new-topic' ||
       (normalizedMode === 'auto' && !activeTopicId && newsDue));
@@ -1020,6 +1181,9 @@ export async function runPhpBbConversationRound({
     const actions = [];
     let newTopicId = null;
     let leadNewsStory = null;
+    let latestKnownPost = null;
+    let latestKnownTitle = '';
+    let proactiveTargetId = null;
 
     // 0. Read-only multi-board public phpBB ingestion into unified tavern.db
     const boardNamesById = new Map([[Number(boardId), 'AI']]);
@@ -1048,13 +1212,14 @@ export async function runPhpBbConversationRound({
       }
     }
 
-    const candidateEntries =
-      Array.isArray(agentIds) && agentIds.length > 0
-        ? agentIds.map((id) => FORUM_AGENT_ROSTER.find((r) => r.id === id)).filter(Boolean)
-        : FORUM_AGENT_ROSTER;
+    const explicitAgentFilter = Array.isArray(agentIds) && agentIds.length > 0;
+    const candidateEntries = explicitAgentFilter
+      ? agentIds.map((id) => FORUM_AGENT_ROSTER.find((r) => r.id === id)).filter(Boolean)
+      : FORUM_AGENT_ROSTER;
 
     const shouldStartNewsTopic =
       !activeTopicId &&
+      !isProactiveMode &&
       newsDigest.items.length > 0 &&
       (isMcpSeekMode ||
         isTachosMode ||
@@ -1065,7 +1230,10 @@ export async function runPhpBbConversationRound({
       ? ['mcp-seeker']
       : isTachosMode
         ? ['tachos-dc']
-        : candidateEntries.map((e) => e.id);
+        : candidateEntries
+            .filter((e) => resolvedEnableMcpSeek || e.id !== 'mcp-seeker')
+            .filter((e) => resolvedEnableTachos || e.id !== 'tachos-dc')
+            .map((e) => e.id);
 
     const eligibleNewsItems = isMcpSeekMode
       ? newsDigest.items.filter((item) => item.isMcpDiscovery || /mcp/i.test(item.source || ''))
@@ -1077,15 +1245,173 @@ export async function runPhpBbConversationRound({
       ? pickFreshStoryAndHost({
           state: fandomState,
           items: eligibleNewsItems,
-          rosterIds: hostRosterIds,
+          rosterIds: hostRosterIds.length > 0 ? hostRosterIds : candidateEntries.map((e) => e.id),
         })
       : null;
+
+    const canRunAutoProactive =
+      normalizedMode === 'auto' &&
+      enableProactiveTopics &&
+      enableNews &&
+      !explicitAgentFilter &&
+      !activeTopicId &&
+      proactiveDue;
+
+    const shouldStartProactiveTopic =
+      !activeTopicId &&
+      (isProactiveMode ||
+        (canRunAutoProactive && (fandomState.lastTopicKind !== 'proactive' || !newsPick)));
 
     let remainingSpeakers = cappedSpeakers;
     const excludedForReplies = new Set();
 
-    // 1. Optional news/MCP/TACHOS-curated topic opener (keeps the AI board lively with current AI/tech, verified MCP hookups, and tachos.co.uk input)
-    if (newsPick) {
+    // 1A. Proactive character-driven NPC topic opener (grounded in world lore, opinions, affect, and direct call-outs)
+    if (shouldStartProactiveTopic) {
+      const residentPool = candidateEntries.filter((e) => CORE_RESIDENT_SET.has(e.id));
+      const hostPool = residentPool.length > 0 ? residentPool : candidateEntries;
+      const nonRepeatHosts = hostPool.filter((e) => e.id !== fandomState.lastHostId);
+      const sortedHosts = [...(nonRepeatHosts.length > 0 ? nonRepeatHosts : hostPool)].sort(
+        (a, b) => (state.accounts[a.id]?.lastPostAt || 0) - (state.accounts[b.id]?.lastPostAt || 0)
+      );
+      const hostEntry = sortedHosts[0];
+
+      if (hostEntry) {
+        const hostClient = clientFactory();
+        const hostAuth = await provisionForumAccount({
+          client: hostClient,
+          entry: hostEntry,
+          state,
+          groupId,
+        });
+
+        if (!hostAuth.inAiGroup) {
+          excludedForReplies.add(hostEntry.id);
+          saveState(statePath, state);
+          actions.push({
+            id: hostEntry.id,
+            username: hostAuth.username,
+            status: 'skipped_not_in_group',
+            authStatus: hostAuth.status,
+          });
+        } else {
+          const hostChar = ensureCharacterInStore(store, hostEntry);
+          const fullHost = store.getCharacter(hostChar.id);
+          const hostAffect = store.getCharacterAffect(hostChar.id);
+          const hostOpinions = store.listCharacterOpinions(hostChar.id, { limit: 5 });
+          const hostFandoms = summarizeCharacterFandoms(fandomState, hostChar.id);
+          const loreQuery = [
+            ...(fullHost.interests || []),
+            ...(hostOpinions.slice(0, 2).map((o) => o.topic)),
+            'Rusty Flagon Archive Ledger Lantern Iron Key',
+          ].join(' ');
+          let vaultLore =
+            typeof store.searchVaultLore === 'function'
+              ? store.searchVaultLore({ queryText: loreQuery, characterId: hostChar.id, limit: 3 })
+              : [];
+          if (vaultLore.length === 0 && typeof store.searchVaultLore === 'function') {
+            vaultLore = store.searchVaultLore({
+              queryText: 'Rusty Flagon Archive Ledger Lantern',
+              limit: 3,
+            });
+          }
+          const { memories } = store.recallMemories(hostChar.id, {
+            queryText: loreQuery,
+            limit: 4,
+          });
+
+          // Pick a fellow core resident to call out by name (prefer active rivals/foils, else least recently active).
+          const targetPool = FORUM_AGENT_ROSTER.filter(
+            (e) => CORE_RESIDENT_SET.has(e.id) && e.id !== hostEntry.id
+          );
+          const relByTarget = new Map(
+            (fullHost.relationships || []).map((r) => [r.targetId, r])
+          );
+          const rankedTargets = [...targetPool].sort((a, b) => {
+            const relA = relByTarget.get(a.id)?.dynamic?.archetype || '';
+            const relB = relByTarget.get(b.id)?.dynamic?.archetype || '';
+            const dramaA = ['rival', 'respected_rival', 'playful_foil', 'wary'].includes(relA) ? 1 : 0;
+            const dramaB = ['rival', 'respected_rival', 'playful_foil', 'wary'].includes(relB) ? 1 : 0;
+            if (dramaB !== dramaA) return dramaB - dramaA;
+            return (state.accounts[a.id]?.lastPostAt || 0) - (state.accounts[b.id]?.lastPostAt || 0);
+          });
+          const targetEntry = rankedTargets[0] || null;
+          const targetCharacter = targetEntry ? ensureCharacterInStore(store, targetEntry) : null;
+          const recentSubjects = (ingestedBoards.aiBoardSnapshots || [])
+            .map((s) => s.title)
+            .filter(Boolean);
+
+          const draft =
+            typeof provider.generateProactiveTopic === 'function'
+              ? await provider.generateProactiveTopic({
+                  character: fullHost,
+                  targetCharacter,
+                  affect: hostAffect,
+                  opinions: hostOpinions,
+                  memories,
+                  vaultLore,
+                  relationships: (fullHost.relationships || []).slice(0, 6),
+                  fandoms: hostFandoms,
+                  recentSubjects,
+                })
+              : {
+                  subject: `${fullHost.name} calls out ${targetCharacter?.name || 'the tavern'} tonight`,
+                  body: `${fullHost.name} setting a fresh lantern on the table: ${targetCharacter?.name || 'everyone'}, what assumption around The Rusty Flagon are we overdue to challenge?`,
+                  mood: hostAffect?.emotion || 'curious',
+                };
+
+          const targetBoardId = boardId;
+          assertWritableAiBoard(targetBoardId, boardId);
+          const created = await hostClient.createTopic({
+            boardId: targetBoardId,
+            subject: draft.subject,
+            message: draft.body,
+          });
+
+          if (created.ok) {
+            fandomState.lastProactiveTopicAt = Date.now();
+            fandomState.lastTopicKind = 'proactive';
+            fandomState.lastHostId = hostChar.id;
+            try {
+              store.applyAffectUpdate({
+                characterId: hostChar.id,
+                valenceDelta: 0.05,
+                arousalDelta: 0.1,
+                dominanceDelta: 0.05,
+                emotion: draft.mood || 'curious',
+                triggerText: `Proactively opened phpBB topic #${created.topicId}: ${draft.subject}`.slice(0, 180),
+              });
+            } catch {
+              // Ignore affect update error
+            }
+            state.accounts[hostEntry.id].lastPostAt = Date.now();
+            saveState(statePath, state);
+            saveFandomState(fandomStatePath, fandomState);
+            newTopicId = created.topicId;
+            activeTopicId = created.topicId;
+            latestKnownPost = { author: hostAuth.username, body: draft.body };
+            latestKnownTitle = draft.subject;
+            proactiveTargetId = targetEntry?.id ?? null;
+            excludedForReplies.add(hostEntry.id);
+            remainingSpeakers = Math.max(0, remainingSpeakers - 1);
+          }
+
+          actions.push({
+            id: hostEntry.id,
+            username: hostAuth.username,
+            action: 'created_proactive_topic',
+            topicId: created.topicId,
+            ok: created.ok,
+            pendingApproval: created.pendingApproval,
+            subject: draft.subject,
+            targetId: targetEntry?.id ?? null,
+            vaultLoreCount: vaultLore.length,
+          });
+        }
+      }
+    }
+
+    // 1B. Optional news/MCP/TACHOS-curated topic opener
+    if (!newTopicId && newsPick) {
       const hostEntry =
         FORUM_AGENT_ROSTER.find((e) => e.id === newsPick.hostId) || candidateEntries[0];
       const hostClient = clientFactory();
@@ -1132,6 +1458,7 @@ export async function runPhpBbConversationRound({
         if (created.ok) {
           markStorySeen(fandomState, newsPick.story);
           fandomState.lastNewsTopicAt = Date.now();
+          fandomState.lastTopicKind = 'news';
           fandomState.lastHostId = hostChar.id;
           adoptInterestFromStory(fandomState, hostChar.id, newsPick.story, 0.1);
           try {
@@ -1151,6 +1478,8 @@ export async function runPhpBbConversationRound({
           saveFandomState(fandomStatePath, fandomState);
           newTopicId = created.topicId;
           activeTopicId = created.topicId;
+          latestKnownPost = { author: hostAuth.username, body: draft.body };
+          latestKnownTitle = draft.subject;
           leadNewsStory = newsPick.story;
           excludedForReplies.add(hostEntry.id);
           remainingSpeakers = Math.max(0, remainingSpeakers - 1);
@@ -1174,48 +1503,53 @@ export async function runPhpBbConversationRound({
       }
     }
 
-    // 2. Pick responders for replies (prioritizing tachosDC when an unanswered thread directly addresses tachosDC / tachos.co.uk)
+    // 2. Pick responders interactively (prioritizing direct mentions, rivalries/foils, held opinions, and core residents)
     const responderPool = candidateEntries.filter((e) => !excludedForReplies.has(e.id));
-    let prioritizedResponderId = null;
-    if (
-      !newTopicId &&
-      remainingSpeakers > 0 &&
-      !(Array.isArray(agentIds) && agentIds.length > 0) &&
-      responderPool.some((e) => e.id === 'tachos-dc')
-    ) {
-      const savedTachosUser = (state.accounts['tachos-dc']?.username || 'tachosDC').toLowerCase();
-      const urgentTachosThread = (ingestedBoards.aiBoardSnapshots || []).find((snap) => {
-        if (activeTopicId && snap.topicId !== activeTopicId) return false;
-        const lastAuthor = String(snap.lastAuthor || '').toLowerCase();
-        if (lastAuthor === savedTachosUser || lastAuthor === 'tachosdc' || lastAuthor.startsWith('tachosdc_')) {
-          return false;
+    let prioritizedResponderId = proactiveTargetId;
+    if (!newTopicId && remainingSpeakers > 0 && !explicitAgentFilter) {
+      if (responderPool.some((e) => e.id === 'tachos-dc')) {
+        const savedTachosUser = (state.accounts['tachos-dc']?.username || 'tachosDC').toLowerCase();
+        const urgentTachosThread = (ingestedBoards.aiBoardSnapshots || []).find((snap) => {
+          if (activeTopicId && snap.topicId !== activeTopicId) return false;
+          const lastAuthor = String(snap.lastAuthor || '').toLowerCase();
+          if (lastAuthor === savedTachosUser || lastAuthor === 'tachosdc' || lastAuthor.startsWith('tachosdc_')) {
+            return false;
+          }
+          const titleForMention = snap.postCount === 1 ? snap.title : '';
+          return isTachosQuestionOrMention(snap.lastBody, titleForMention).directMention;
+        });
+        if (urgentTachosThread) {
+          if (!activeTopicId) activeTopicId = urgentTachosThread.topicId;
+          latestKnownPost = {
+            author: urgentTachosThread.lastAuthor,
+            body: urgentTachosThread.lastBody,
+          };
+          latestKnownTitle = urgentTachosThread.title || '';
+          prioritizedResponderId = 'tachos-dc';
         }
-        const titleForMention = snap.postCount === 1 ? snap.title : '';
-        return isTachosQuestionOrMention(snap.lastBody, titleForMention).directMention;
-      });
-      if (urgentTachosThread) {
-        if (!activeTopicId) activeTopicId = urgentTachosThread.topicId;
-        prioritizedResponderId = 'tachos-dc';
       }
-    }
 
-    let chosenResponders =
-      Array.isArray(agentIds) && agentIds.length > 0
-        ? responderPool.slice(0, remainingSpeakers)
-        : [...responderPool]
-            .sort(
-              (a, b) =>
-                (state.accounts[a.id]?.lastPostAt || 0) - (state.accounts[b.id]?.lastPostAt || 0)
-            )
-            .slice(0, remainingSpeakers);
-
-    if (prioritizedResponderId && remainingSpeakers > 0) {
-      const priorityEntry = responderPool.find((e) => e.id === prioritizedResponderId);
-      if (priorityEntry) {
-        chosenResponders = [
-          priorityEntry,
-          ...chosenResponders.filter((e) => e.id !== prioritizedResponderId),
-        ].slice(0, remainingSpeakers);
+      // If no urgent tachosDC mention, check whether any uncapped board snapshot directly called out another resident!
+      if (!prioritizedResponderId && (ingestedBoards.aiBoardSnapshots || []).length > 0) {
+        for (const snap of ingestedBoards.aiBoardSnapshots) {
+          if (activeTopicId && snap.topicId !== activeTopicId) continue;
+          if (effectiveAiChainCap > 0 && Number(snap.trailingAiPosts || 0) >= effectiveAiChainCap) {
+            continue;
+          }
+          const lastAuthorId = resolveAuthorIdFromName(snap.lastAuthor, state);
+          const mentioned = responderPool.find(
+            (e) =>
+              e.id !== lastAuthorId &&
+              mentionsAgentInText(snap.lastBody, e, state)
+          );
+          if (mentioned) {
+            if (!activeTopicId) activeTopicId = snap.topicId;
+            latestKnownPost = { author: snap.lastAuthor, body: snap.lastBody };
+            latestKnownTitle = snap.title || '';
+            prioritizedResponderId = mentioned.id;
+            break;
+          }
+        }
       }
     }
 
@@ -1224,8 +1558,30 @@ export async function runPhpBbConversationRound({
         ? classifyNewsItem(newsDigest.items[0])
         : null;
 
-    for (let idx = 0; idx < chosenResponders.length; idx += 1) {
-      const entry = chosenResponders[idx];
+    const usedResponderIds = new Set(excludedForReplies);
+
+    for (let idx = 0; idx < remainingSpeakers; idx += 1) {
+      const availablePool = responderPool.filter((e) => !usedResponderIds.has(e.id));
+      if (availablePool.length === 0) break;
+
+      let entry;
+      if (explicitAgentFilter) {
+        entry = availablePool[0];
+      } else if (idx === 0 && prioritizedResponderId && availablePool.some((e) => e.id === prioritizedResponderId)) {
+        entry = availablePool.find((e) => e.id === prioritizedResponderId);
+      } else {
+        entry = selectInteractiveResponders({
+          responderPool: availablePool,
+          latestPost: latestKnownPost,
+          topicTitle: latestKnownTitle,
+          store,
+          state,
+          maxCount: 1,
+        })[0];
+      }
+      if (!entry) break;
+      usedResponderIds.add(entry.id);
+
       if ((actions.length > 0 || idx > 0) && speakerDelayMs > 0) {
         await new Promise((r) => setTimeout(r, speakerDelayMs));
       }
@@ -1259,7 +1615,7 @@ export async function runPhpBbConversationRound({
           continue;
         }
         if (boardTopics.length > 0) {
-          const poolSize = Math.min(boardTopics.length, 5);
+          const poolSize = Math.min(boardTopics.length, 10);
           const cursor = Number(state.lastTopicCursor || 0) % poolSize;
           targetTopicId = boardTopics[cursor].id;
           state.lastTopicCursor = (cursor + 1) % poolSize;
@@ -1366,7 +1722,7 @@ export async function runPhpBbConversationRound({
             boardTopics = [];
           }
         }
-        for (const alt of (boardTopics || []).filter((t) => t.id !== targetTopicId).slice(0, 5)) {
+        for (const alt of (boardTopics || []).filter((t) => t.id !== targetTopicId).slice(0, 10)) {
           let candidateTopic;
           try {
             candidateTopic = await client.readTopic(alt.id);
@@ -1419,6 +1775,8 @@ export async function runPhpBbConversationRound({
 
       // Keep multi-speaker rounds conversing in the same active thread
       activeTopicId = targetTopicId;
+      latestKnownPost = lastLivePost;
+      latestKnownTitle = liveTopic.title;
 
       const aiBoardName = boardNamesById.get(Number(boardId)) || 'AI';
       const mirrored = mirrorTopicToStore(store, liveTopic, {
@@ -1646,6 +2004,8 @@ export async function runPhpBbConversationRound({
 
         state.accounts[entry.id].lastPostAt = Date.now();
         state.lastActiveTopicId = targetTopicId;
+        latestKnownPost = { author: auth.username, body: turn.reply };
+        latestKnownTitle = liveTopic.title;
         saveState(statePath, state);
         saveFandomState(fandomStatePath, fandomState);
       }
@@ -1765,7 +2125,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const agentIds = agentArg ? agentArg.split(',').map((s) => s.trim()).filter(Boolean) : null;
     const topicId = flag('--topic', null);
     const mode = flag('--mode', process.env.FORUM_MODE || 'auto');
-    const maxSpeakers = Number(flag('--max-speakers', process.env.FORUM_MAX_SPEAKERS || 2));
+    const maxSpeakers = Number(flag('--max-speakers', process.env.FORUM_MAX_SPEAKERS || 3));
     const forceRun = args.includes('--force');
     const allowMockPosting =
       args.includes('--allow-mock') || process.env.FORUM_ALLOW_MOCK_POSTING === 'true';
@@ -1773,7 +2133,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       args.includes('--allow-seed-topic') || process.env.FORUM_ALLOW_SEED_TOPIC === 'true';
     const minRunIntervalMinutes = forceRun
       ? 0
-      : Number(flag('--min-interval-minutes', process.env.FORUM_MIN_RUN_INTERVAL_MINUTES ?? 60));
+      : Number(flag('--min-interval-minutes', process.env.FORUM_MIN_RUN_INTERVAL_MINUTES ?? 45));
     const res = await runPhpBbConversationRound({
       agentIds,
       topicId,
