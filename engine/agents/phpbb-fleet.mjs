@@ -15,6 +15,7 @@ import { buildDialecticalSnapshot, selectDialecticalMove } from '../tavern/diale
 import { createLlmProvider } from '../tavern/llm.mjs';
 import { applyPeerReinforcement, crystallizeThreadChronicle } from '../tavern/reinforce.mjs';
 import { TavernStore } from '../tavern/store.mjs';
+import { loadLivingWorldManifest } from '../world/living-world.mjs';
 import {
   TOPIC_BEATS,
   adoptInterestFromStory,
@@ -1341,6 +1342,7 @@ export async function runPhpBbConversationRound({
             .map((s) => s.title)
             .filter(Boolean);
 
+          const livingWorld = loadLivingWorldManifest();
           const draft =
             typeof provider.generateProactiveTopic === 'function'
               ? await provider.generateProactiveTopic({
@@ -1350,6 +1352,7 @@ export async function runPhpBbConversationRound({
                   opinions: hostOpinions,
                   memories,
                   vaultLore,
+                  livingWorld,
                   relationships: (fullHost.relationships || []).slice(0, 6),
                   fandoms: hostFandoms,
                   recentSubjects,
@@ -1840,6 +1843,7 @@ export async function runPhpBbConversationRound({
         affect: speakerAffect,
         opinions: relevantOpinions,
         vaultLore,
+        livingWorld: loadLivingWorldManifest(),
         fandoms: charFandoms,
         newsItem: leadNewsStory || ambientNews,
         dialecticalSnapshot,

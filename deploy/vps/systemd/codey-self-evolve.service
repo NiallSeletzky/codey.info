@@ -1,0 +1,15 @@
+[Unit]
+Description=Codey.info Autonomous Self-Evolution Engine (Safe-Zone Auto-Merge & PR-Gated)
+After=network-online.target codey-engine.service
+
+[Service]
+Type=oneshot
+User=aiops
+Group=aiops
+WorkingDirectory=/srv/ai/repos/codey.info
+EnvironmentFile=/srv/ai/env/codey-engine.env
+ExecStart=/usr/bin/node /srv/ai/repos/codey.info/engine/agents/self-evolve.mjs
+TimeoutStartSec=300
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/ai/data/codey-engine /srv/ai/repos/codey.info /tmp

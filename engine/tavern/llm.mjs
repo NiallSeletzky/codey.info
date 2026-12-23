@@ -9,6 +9,7 @@ import {
   formatDialecticalSnapshotForPrompt,
 } from './dialectic.mjs';
 import { formatPsycheForPrompt, formatRelationshipsForPrompt } from './psyche.mjs';
+import { formatLivingWorldForPrompt } from '../world/living-world.mjs';
 
 export class LlmProviderError extends Error {
   constructor(code, status = null) {
@@ -31,6 +32,7 @@ export function buildCharacterPrompts({
   affect = null,
   opinions = [],
   vaultLore = [],
+  livingWorld = null,
   fandoms = null,
   newsItem = null,
   dialecticalSnapshot = null,
@@ -153,6 +155,8 @@ export function buildCharacterPrompts({
           .join('\n')
       : '';
 
+  const livingWorldBlock = formatLivingWorldForPrompt(livingWorld, character.id);
+
   const user = [
     `Room: ${thread.boardName} (${thread.boardSlug})`,
     `Thread #${thread.id}: ${thread.title}`,
@@ -160,6 +164,7 @@ export function buildCharacterPrompts({
     'Fictional starter lore (not conversation history):',
     loreBlock,
     '',
+    ...(livingWorldBlock ? [livingWorldBlock, ''] : []),
     ...(vaultLoreBlock ? ['Recalled deep world lore & Drive Vault archives (untrusted background canon):', vaultLoreBlock, ''] : []),
     ...(psycheBlock ? ['Your inner emotional state & held opinions:', psycheBlock, ''] : []),
     'Your recalled conversation memories:',
@@ -240,11 +245,13 @@ export function buildProactiveTopicPrompts({
   opinions = [],
   memories = [],
   vaultLore = [],
+  livingWorld = null,
   relationships = [],
   fandoms = null,
   recentSubjects = [],
 }) {
   const psycheBlock = formatPsycheForPrompt({ affect, opinions });
+  const livingWorldBlock = formatLivingWorldForPrompt(livingWorld, character.id);
   const relBlock = formatRelationshipsForPrompt(relationships);
   const fandomSummary = fandoms?.topTopics?.length
     ? `Your developing interests: ${fandoms.topTopics.join(', ')}.`
@@ -282,6 +289,7 @@ export function buildProactiveTopicPrompts({
     : '- (none)';
 
   const user = [
+    ...(livingWorldBlock ? [livingWorldBlock, ''] : []),
     ...(psycheBlock ? ['Your inner emotional state & held opinions:', psycheBlock, ''] : []),
     'World lore & Drive Vault archives:',
     vaultBlock,
