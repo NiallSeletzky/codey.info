@@ -127,6 +127,10 @@ export async function runTavernRound({
     );
     const speakerAffect = store.getCharacterAffect(speaker.id);
     const relevantOpinions = store.listCharacterOpinions(speaker.id, { queryText, limit: 6 });
+    const vaultLore =
+      typeof store.searchVaultLore === 'function'
+        ? store.searchVaultLore({ queryText, characterId: speaker.id, limit: 3 })
+        : [];
 
     const isEve = speaker.id === 'eve';
     const dialecticalSnapshot = isEve
@@ -148,6 +152,7 @@ export async function runTavernRound({
       relationships: relevantRelationships,
       affect: speakerAffect,
       opinions: relevantOpinions,
+      vaultLore,
       dialecticalSnapshot,
       dialecticalMove,
     });

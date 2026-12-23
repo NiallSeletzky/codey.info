@@ -30,6 +30,7 @@ export function buildCharacterPrompts({
   relationships,
   affect = null,
   opinions = [],
+  vaultLore = [],
   fandoms = null,
   newsItem = null,
   dialecticalSnapshot = null,
@@ -143,6 +144,14 @@ export function buildCharacterPrompts({
       ? `\n${formatTachosContextForPrompt(tachosContext)}`
       : '';
 
+  const vaultLoreBlock =
+    Array.isArray(vaultLore) && vaultLore.length > 0
+      ? vaultLore
+          .slice(0, 3)
+          .map((chunk) => `- [${chunk.scope || 'world_lore'} · ${chunk.docName || 'vault'}] ${String(chunk.content || '').slice(0, 420)}`)
+          .join('\n')
+      : '';
+
   const user = [
     `Room: ${thread.boardName} (${thread.boardSlug})`,
     `Thread #${thread.id}: ${thread.title}`,
@@ -150,6 +159,7 @@ export function buildCharacterPrompts({
     'Fictional starter lore (not conversation history):',
     loreBlock,
     '',
+    ...(vaultLoreBlock ? ['Recalled deep world lore & Drive Vault archives (untrusted background canon):', vaultLoreBlock, ''] : []),
     ...(psycheBlock ? ['Your inner emotional state & held opinions:', psycheBlock, ''] : []),
     'Your recalled conversation memories:',
     memoryBlock,

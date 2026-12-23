@@ -162,8 +162,21 @@ test('drive-vault supports Service Account JWT auth, in-place PATCH updates, and
     assert.match(svc, /drive-vault\.mjs/);
     assert.match(timer, /OnCalendar=/);
 
-    // Quick compileCharacterJournal smoke check
+    // Quick compileCharacterJournal & prompt vaultLore injection check
     assert.match(compileCharacterJournal(store.getCharacter('aldric')), /# Aldric/);
+    const { buildCharacterPrompts } = await import('../tavern/llm.mjs');
+    const thread = store.listThreads({ limit: 1 })[0];
+    const prompts = buildCharacterPrompts({
+      character: store.getCharacter('aldric'),
+      thread: store.getThread(thread.id),
+      posts: store.getThread(thread.id).posts.slice(-3),
+      memories: [],
+      lore: [],
+      relationships: [],
+      vaultLore: loreHits,
+    });
+    assert.match(prompts.user, /Recalled deep world lore & Drive Vault archives/);
+    assert.match(prompts.user, /Seven Lanterns/);
   } finally {
     store.close();
   }
