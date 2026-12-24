@@ -1508,7 +1508,10 @@ export async function runPhpBbConversationRound({
     }
 
     // 2. Pick responders interactively (prioritizing direct mentions, rivalries/foils, held opinions, and core residents)
-    const responderPool = candidateEntries.filter((e) => !excludedForReplies.has(e.id));
+    // Keep McpSeeker stood down from autonomous replies too unless explicitly opted in.
+    const responderPool = candidateEntries
+      .filter((e) => !excludedForReplies.has(e.id))
+      .filter((e) => resolvedEnableMcpSeek || explicitAgentFilter || e.id !== 'mcp-seeker');
     let prioritizedResponderId = proactiveTargetId;
     if (!newTopicId && remainingSpeakers > 0 && !explicitAgentFilter) {
       if (responderPool.some((e) => e.id === 'tachos-dc')) {

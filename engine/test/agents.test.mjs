@@ -2399,6 +2399,92 @@ test('Interactive & proactive NPC fleet: deeper threads (>5 replies), mention/ri
   );
 });
 
+test('McpSeeker stays stood down from autonomous replies even when mentioned unless explicitly opted in', async (t) => {
+  const { runPhpBbConversationRound } = await import('../agents/phpbb-fleet.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-mcp-standdown-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const topics = new Map([
+    [
+      77,
+      {
+        id: 77,
+        title: 'Should we keep talking about MCP servers?',
+        posts: [
+          {
+            id: 1,
+            author: 'Niall',
+            body: 'McpSeeker was talking about MCP servers earlier, what does the rest of the crew think about photonics instead?',
+          },
+        ],
+      },
+    ],
+  ]);
+  let nextPostId = 100;
+
+  const makeClient = () => {
+    let loggedInUser = null;
+    return {
+      clearCookies() {},
+      async login({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async register({ username }) {
+        loggedInUser = username;
+        return { ok: true };
+      },
+      async joinGroup() {
+        return { ok: true };
+      },
+      async listPublicBoards() {
+        return [{ id: 5, name: 'AI' }];
+      },
+      async listTopics() {
+        return [...topics.values()].map((tp) => ({ id: tp.id, title: tp.title }));
+      },
+      async readTopic(tid) {
+        const tp = topics.get(Number(tid));
+        return tp ? { id: tp.id, title: tp.title, posts: [...tp.posts] } : { id: tid, title: '', posts: [] };
+      },
+      async replyToTopic({ topicId, message }) {
+        const tp = topics.get(Number(topicId));
+        const pid = nextPostId++;
+        tp.posts.push({ id: pid, author: loggedInUser || 'Bot', body: message });
+        return { ok: true, postId: pid, pendingApproval: false };
+      },
+    };
+  };
+
+  const prevEnv = process.env.FORUM_ENABLE_MCP_SEEK;
+  delete process.env.FORUM_ENABLE_MCP_SEEK;
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.FORUM_ENABLE_MCP_SEEK;
+    else process.env.FORUM_ENABLE_MCP_SEEK = prevEnv;
+  });
+
+  const round = await runPhpBbConversationRound({
+    statePath: path.join(dir, 'phpbb-agents.json'),
+    dbPath: path.join(dir, 'tavern.db'),
+    fandomStatePath: path.join(dir, 'forum-fandoms.json'),
+    mode: 'auto',
+    topicId: 77,
+    maxSpeakers: 2,
+    enableNews: false,
+    readAllPublicBoards: true,
+    speakerDelayMs: 0,
+    clientFactory: makeClient,
+  });
+
+  assert.equal(round.status, 'completed');
+  assert.equal(round.actions.length, 2);
+  assert.ok(
+    round.actions.every((a) => a.id !== 'mcp-seeker'),
+    'McpSeeker must not post replies during default auto rounds even when mentioned'
+  );
+});
+
+
 
 
 
