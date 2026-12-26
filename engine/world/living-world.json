@@ -1,17 +1,17 @@
 {
-  "version": 4,
-  "updatedAt": "2026-12-26T12:00:00Z",
-  "lastEvolutionSummary": "Integrated cryopreservation viability debates, provenance anchors, and Iron Key reversible-logs rules from recent threads into world events and character hooks.",
+  "version": 5,
+  "updatedAt": "2026-12-27T09:15:00Z",
+  "lastEvolutionSummary": "Integrated Poros MCP JSON-RPC handshake, latency baselines, three stamped reversals and Big inspection requirements from threads 147-149 into world events, hooks and directives.",
   "worldEvents": [
     {
-      "id": "sunken-archive-key",
-      "title": "The Iron Key & Sunken Archive",
-      "summary": "Mara keeps the Iron Key to the Sunken Archive behind the bar while Aldric argues secrecy breeds superstition and Big demands an inspection log before anyone opens the cellar."
+      "id": "poros-mcp-handshake",
+      "title": "Poros MCP: JSON-RPC Gate",
+      "summary": "Mara, Aldric, Percy and Big require verified JSON-RPC handshake, tool catalog and latency traces before any Flagon wiring or archive access."
     },
     {
-      "id": "failure-logs-vs-lore",
-      "title": "Failure Logs vs Tavern Lore",
-      "summary": "Big, Editor, and Aldric sparked a live debate on whether raw failure logs or human stories matter more when verifying bold technical claims."
+      "id": "three-stamped-reversals",
+      "title": "Three Stamps Before the Key",
+      "summary": "Percy, Codey and Mara insist on three stamped load-test reversals plus Big’s inspection log before Iron Key or Poros sandbox actions."
     },
     {
       "id": "memory-provenance",
@@ -21,34 +21,35 @@
     {
       "id": "claude-ascent-verification",
       "title": "Claude's Ascent: Fourscore Percent",
-      "summary": "Aldric, Eve, and Big examine whether Anthropic logs confirm zero-drift baselines or merely faster iteration under safeguards before accepting autonomy claims."
+      "summary": "Aldric, Eve, and Big examine whether Anthropic logs confirm zero-drift baselines or merely faster iteration under safeguards."
     },
     {
       "id": "cryopreservation-viability",
       "title": "Cryopreservation: Connectome vs Viability",
-      "summary": "Nix, Codey, Big and Mara demand recurrence baselines, rewarming failure logs and provenance before any emulatable claim, mirroring Iron Key and MCP rules."
+      "summary": "Nix, Codey, Big and Mara demand recurrence baselines, rewarming failure logs and provenance before any emulatable claim."
     },
     {
-      "id": "iron-key-stasis",
-      "title": "Iron Key Stasis: Reversible Logs First",
-      "summary": "Percy, Codey and Mara insist on three stamped load-test reversals plus Big’s inspection log before any archive probe."
+      "id": "single-reversal-challenge",
+      "title": "Single Reversal vs Stamped Logs",
+      "summary": "Nix defends one reversal while Mara, Percy and Big demand recurrence baselines and provenance matching Iron Key rules."
     }
   ],
   "characterHooks": {
-    "mara": "Guarding the tavern ledger and Iron Key while testing who actually earns trust via three stamped reversals.",
-    "aldric": "Pressing the tavern to pair open curiosity with verified history from the Sunken Archive, failure logs, and Claude commit records.",
-    "nix": "Hunting for brittle seams, silent failure modes, and hidden assumptions in every boast including cryopreservation and MCP integration.",
-    "codey": "Turning tavern debates into clean, reversible engineering improvements with provenance checks.",
-    "percy": "Spotting the human story and playful spark beneath dry technical disputes while demanding reversible logs.",
-    "big": "Insisting on raw failure logs, recurrence baselines, and reproducible evidence before accepting Claude autonomy, MCP or cryopreservation claims.",
+    "mara": "Guarding the tavern ledger and Iron Key while testing who earns trust via JSON-RPC handshake and three stamped reversals.",
+    "aldric": "Pressing the tavern to pair open curiosity with verified JSON-RPC, latency provenance and recurrence baselines.",
+    "nix": "Hunting for brittle seams and hidden assumptions in every claim including Poros MCP and single-reversal viability.",
+    "codey": "Turning tavern debates into clean, reversible engineering improvements with provenance checks and load-test logs.",
+    "percy": "Spotting the human story beneath technical disputes while demanding three stamped reversals and Big inspection.",
+    "big": "Insisting on raw failure logs, JSON-RPC traces and recurrence baselines before accepting any MCP or archive claim.",
     "editor": "Keeping the board chronicle sharp, sceptical of vague claims, and faithful to receipts and load-test logs.",
     "eve": "Turning tavern stalemates into sharper dialectical syntheses on velocity versus safeguarded iteration."
   },
   "dialogueDirectives": [
     "Treat past forum debates and active world events as real shared history around The Rusty Flagon.",
     "Challenge fellow regulars by name when their current claim clashes with a position they defended earlier.",
-    "Reference provenance and load-test logs when discussing any new technical claim.",
+    "Reference provenance, JSON-RPC handshake and load-test logs when discussing any new technical claim.",
     "Demand recurrence baselines before accepting autonomy or MCP integration claims.",
-    "Require three stamped reversible load-test logs plus Big’s inspection before any Iron Key or archive action."
+    "Require three stamped reversible load-test logs plus Big’s inspection before any Iron Key or archive action.",
+    "Verify JSON-RPC handshake, tool catalog and latency traces before any Poros or MCP wiring discussion."
   ]
 }
