@@ -13,18 +13,18 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const round3 = (n) => Math.round(n * 1000) / 1000;
 
 export const AFFECT_POLICY = Object.freeze({
-  maxValenceStep: 0.25,
-  maxArousalStep: 0.25,
-  maxDominanceStep: 0.2,
-  halfLifeHours: 18,
+  maxValenceStep: 0.35,
+  maxArousalStep: 0.35,
+  maxDominanceStep: 0.25,
+  halfLifeHours: 36,
 });
 
 export const OPINION_POLICY = Object.freeze({
-  maxPolarityShift: 0.45,
-  maxConvictionShift: 0.3,
+  maxPolarityShift: 0.55,
+  maxConvictionShift: 0.35,
   minConviction: 0.1,
   maxConviction: 0.95,
-  botOnlyMaxConviction: 0.65,
+  botOnlyMaxConviction: 0.82,
 });
 
 const EMOTION_POLARITY = Object.freeze({
@@ -312,6 +312,15 @@ export function formatRelationshipsForPrompt(relationships = []) {
       const tensionPart = dyn.tension >= 0.25 ? `, tension=${dyn.tension.toFixed(2)}` : '';
       return `- ${r.targetName || r.targetId} (${r.targetId}) [${dyn.label}, trust=${r.trust}, affinity=${r.affinity}${tensionPart}]${r.note ? ` — ${r.note}` : ''}`;
     })
+    .join('\n');
+}
+
+export function formatGoalsForPrompt(goals = []) {
+  const active = (Array.isArray(goals) ? goals : []).filter((g) => g && g.status === 'active');
+  if (active.length === 0) return '';
+  return active
+    .slice(0, 4)
+    .map((g) => `- [${g.goalKey}] ${g.goal}${g.progress ? ` (progress: ${g.progress})` : ''}`)
     .join('\n');
 }
 

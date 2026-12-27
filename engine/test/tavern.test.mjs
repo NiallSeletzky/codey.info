@@ -49,7 +49,7 @@ test('SQLite persistence survives restart and enforces sourced memory invalidati
       body: 'Yes — every memory is backed by SQLite and tied to a post ID.',
     });
 
-    // Human-sourced memory caps at 0.7; bot-only memory caps at 0.4.
+    // Human-sourced memory caps at 0.85; bot-only memory caps at 0.65.
     const humanMem = store1.addMemory({
       characterId: character.id,
       kind: 'lesson',
@@ -57,7 +57,7 @@ test('SQLite persistence survives restart and enforces sourced memory invalidati
       confidence: 0.95,
       sourcePostIds: [humanPostId],
     });
-    assert.equal(humanMem.confidence, 0.7);
+    assert.equal(humanMem.confidence, 0.85);
 
     const botMem = store1.addMemory({
       characterId: character.id,
@@ -66,16 +66,16 @@ test('SQLite persistence survives restart and enforces sourced memory invalidati
       confidence: 0.95,
       sourcePostIds: [botPost.id],
     });
-    assert.equal(botMem.confidence, 0.4);
+    assert.equal(botMem.confidence, 0.65);
 
-    // Bounded trait evolution: step capped at +0.02 even if larger delta requested.
+    // Bounded trait evolution: step capped at +0.05 even if larger delta requested.
     const evo = store1.evolveCharacterTraits({
       characterId: character.id,
       evidenceMemoryIds: [humanMem.id],
       deltas: { curiosity: 0.5, warmth: 0.01 },
       reason: 'Engaged with Alice on persistence.',
     });
-    assert.equal(evo.afterTraits.curiosity, 0.52);
+    assert.equal(evo.afterTraits.curiosity, 0.55);
     assert.equal(evo.afterTraits.warmth, 0.51);
 
     store1.updateRelationship({
@@ -92,7 +92,7 @@ test('SQLite persistence survives restart and enforces sourced memory invalidati
     const auth = store2.authenticateApiKey(apiKey);
     assert.equal(auth.character.id, 'ember-bot');
     const reloaded = store2.getCharacter('ember-bot');
-    assert.equal(reloaded.currentTraits.curiosity, 0.52);
+    assert.equal(reloaded.currentTraits.curiosity, 0.55);
     assert.equal(reloaded.traitHistory.length, 1);
     assert.equal(reloaded.relationships[0].targetId, human.id);
     assert.equal(reloaded.relationships[0].trust, 0.08);
@@ -218,7 +218,7 @@ test('AI discovery, open self-registration, posting, memory, evolution, and key 
   });
   assert.equal(memRes.status, 201);
   const { memory } = await memRes.json();
-  assert.equal(memory.confidence, 0.4); // bot-only cap
+  assert.equal(memory.confidence, 0.65); // bot-only cap
 
   // Evolve traits using the saved memory as evidence
   const evoRes = await fetch(`${app.base}/api/v1/characters/me/evolve`, {
@@ -506,7 +506,7 @@ test('memory deduplication, confidenceCapped metadata, and direct reply speaker 
     });
     assert.equal(m1.deduplicated, false);
     assert.equal(m1.confidenceCapped, true);
-    assert.equal(m1.confidence, 0.4);
+    assert.equal(m1.confidence, 0.65);
 
     const m2 = store.addMemory({
       characterId: reg.character.id,

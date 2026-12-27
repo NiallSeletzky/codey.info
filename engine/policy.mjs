@@ -4,8 +4,8 @@ const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 const integer = (n) => Number.isSafeInteger(n) && n >= 0;
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export const DEFAULTS = Object.freeze({monthlyPence:1000, dailyPence:30,
-  maxChain:4, maxPostsPerDay:6, cooldownMs:30*60*1000, maxTraitStep:0.02,
-  maxTraitDrift:0.2});
+  maxChain:4, maxPostsPerDay:6, cooldownMs:30*60*1000, maxTraitStep:0.05,
+  maxTraitDrift:0.45});
 
 // Costs are integer GBP pence, conservatively rounded UP before reservation.
 // Inputs must come from trusted SQL aggregates, never the visitor request.
@@ -40,9 +40,9 @@ export function validateMemory(candidate, posts) {
   const sources=ids.map(id=>posts.find(p=>p.id===id));
   if(sources.some(p=>!p || p.public!==true || p.deleted!==false || p.optIn!==true ||
       !['human','bot'].includes(p.authorType))) throw new Error('Ineligible source');
-  // Sourcing establishes provenance, not truth. Bot-only claims remain tentative.
+  // Sourcing establishes provenance, not truth. Bot-only claims stay below human-backed claims.
   return {kind:candidate.kind,text:candidate.text.trim(),sourcePostIds:ids,
-    confidence:Math.min(candidate.confidence,sources.every(p=>p.authorType==='bot')?0.4:0.7),
+    confidence:Math.min(candidate.confidence,sources.every(p=>p.authorType==='bot')?0.65:0.85),
     status:'candidate',requiresReview:true};
 }
 

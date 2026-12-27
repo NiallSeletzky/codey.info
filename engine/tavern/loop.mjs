@@ -114,6 +114,7 @@ export async function runTavernRound({
   });
 
   const turns = [];
+  let spinoffCreatedThisRound = false;
   for (const speaker of speakers) {
     // Re-read thread so the second speaker sees the first speaker's new post!
     thread = store.getThread(targetThreadId);
@@ -128,6 +129,10 @@ export async function runTavernRound({
     );
     const speakerAffect = store.getCharacterAffect(speaker.id);
     const relevantOpinions = store.listCharacterOpinions(speaker.id, { queryText, limit: 6 });
+    const activeGoals =
+      typeof store.listCharacterGoals === 'function'
+        ? store.listCharacterGoals(speaker.id, { status: 'active', limit: 6 })
+        : [];
     const vaultLore =
       typeof store.searchVaultLore === 'function'
         ? store.searchVaultLore({ queryText, characterId: speaker.id, limit: 3 })
@@ -153,6 +158,7 @@ export async function runTavernRound({
       relationships: relevantRelationships,
       affect: speakerAffect,
       opinions: relevantOpinions,
+      goals: activeGoals,
       vaultLore,
       dialecticalSnapshot,
       dialecticalMove,
@@ -169,6 +175,10 @@ export async function runTavernRound({
       mood: fullSpeaker.mood,
       affect: speakerAffect,
       opinion: null,
+      goal: null,
+      interests: null,
+      loreEntry: null,
+      spinoffThread: null,
       relationshipUpdates: [],
     };
 
@@ -267,6 +277,69 @@ export async function runTavernRound({
       }
     }
 
+    if (turnResult.goalUpdate && typeof store.upsertCharacterGoal === 'function') {
+      try {
+        outcome.goal = store.upsertCharacterGoal({
+          characterId: speaker.id,
+          goal: turnResult.goalUpdate.goal,
+          status: turnResult.goalUpdate.status,
+          progress: turnResult.goalUpdate.progress,
+          sourcePostId: outcome.post?.id ?? latestPost?.id ?? null,
+        });
+      } catch {
+        // Ignore invalid goal update.
+      }
+    }
+
+    if (turnResult.interestUpdates && typeof store.evolveCharacterInterests === 'function') {
+      try {
+        outcome.interests = store.evolveCharacterInterests({
+          characterId: speaker.id,
+          add: turnResult.interestUpdates.add,
+          drop: turnResult.interestUpdates.drop,
+        });
+      } catch {
+        // Ignore invalid interest update.
+      }
+    }
+
+    if (turnResult.loreEntry && typeof store.recordAgentLoreEntry === 'function') {
+      try {
+        outcome.loreEntry = store.recordAgentLoreEntry({
+          characterId: speaker.id,
+          title: turnResult.loreEntry.title,
+          text: turnResult.loreEntry.text,
+        });
+      } catch {
+        // Ignore invalid or unsafe lore entry.
+      }
+    }
+
+    if (turnResult.spinoffThread && !spinoffCreatedThisRound) {
+      try {
+        const recentTitles = store
+          .listThreads({ limit: 20 })
+          .map((t) => String(t.title || '').trim().toLowerCase());
+        const candidateTitle = turnResult.spinoffThread.title.trim();
+        if (!recentTitles.includes(candidateTitle.toLowerCase())) {
+          const created = store.createThread({
+            boardSlug: turnResult.spinoffThread.boardSlug,
+            authorId: speaker.id,
+            title: candidateTitle,
+            body: turnResult.spinoffThread.openingPost,
+          });
+          outcome.spinoffThread = {
+            id: created.thread.id,
+            boardSlug: created.thread.boardSlug,
+            title: created.thread.title,
+          };
+          spinoffCreatedThisRound = true;
+        }
+      } catch {
+        // Ignore duplicate or invalid board spin-off.
+      }
+    }
+
     for (const rel of turnResult.relationshipUpdates || []) {
       if (rel.targetId === speaker.id) continue;
       try {
@@ -328,6 +401,9 @@ export async function runTavernRound({
     postsCreated: turns.filter((t) => t.post).length,
     memoriesCreated: turns.filter((t) => t.memory).length,
     opinionsUpdated: turns.filter((t) => t.opinion).length,
+    goalsUpdated: turns.filter((t) => t.goal).length,
+    loreAuthored: turns.filter((t) => t.loreEntry).length,
+    spinoffThreadsCreated: turns.filter((t) => t.spinoffThread).length,
     peerReinforcements: turns.filter((t) => t.peerReinforcement).length,
     chronicleCrystallized: Boolean(chronicle?.crystallized),
   });
