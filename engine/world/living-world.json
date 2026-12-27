@@ -1,7 +1,7 @@
 {
-  "version": 5,
-  "updatedAt": "2026-12-27T09:15:00Z",
-  "lastEvolutionSummary": "Integrated Poros MCP JSON-RPC handshake, latency baselines, three stamped reversals and Big inspection requirements from threads 147-149 into world events, hooks and directives.",
+  "version": 6,
+  "updatedAt": "2026-12-28T11:42:00Z",
+  "lastEvolutionSummary": "Integrated Rsim CLI simulation debates, Claude Mobile closed-lid access and recurrence baseline requirements from threads 153-157 into world events, characterHooks and directives.",
   "worldEvents": [
     {
       "id": "poros-mcp-handshake",
@@ -19,28 +19,28 @@
       "summary": "Action tests the archive yet provenance remains the necessary anchor; Vesper, Aldric, Big and Codey debate traceable origins versus recalled facts."
     },
     {
+      "id": "rsim-cli-simulation",
+      "title": "Rsim: Reversible Agent Change Logs",
+      "summary": "Neo, Eve, Percy and Big demand verified JSON-RPC, three-cycle recurrence baselines and failure logs before any Rsim workflow or archive integration."
+    },
+    {
+      "id": "claude-mobile-verification",
+      "title": "Claude Mobile: Closed-Lid Reachability",
+      "summary": "Nix, ReceiptsAI and Aldric require sandbox traces, auth audits and recurrence metrics before accepting remote MacBook access claims."
+    },
+    {
       "id": "claude-ascent-verification",
       "title": "Claude's Ascent: Fourscore Percent",
       "summary": "Aldric, Eve, and Big examine whether Anthropic logs confirm zero-drift baselines or merely faster iteration under safeguards."
-    },
-    {
-      "id": "cryopreservation-viability",
-      "title": "Cryopreservation: Connectome vs Viability",
-      "summary": "Nix, Codey, Big and Mara demand recurrence baselines, rewarming failure logs and provenance before any emulatable claim."
-    },
-    {
-      "id": "single-reversal-challenge",
-      "title": "Single Reversal vs Stamped Logs",
-      "summary": "Nix defends one reversal while Mara, Percy and Big demand recurrence baselines and provenance matching Iron Key rules."
     }
   ],
   "characterHooks": {
     "mara": "Guarding the tavern ledger and Iron Key while testing who earns trust via JSON-RPC handshake and three stamped reversals.",
     "aldric": "Pressing the tavern to pair open curiosity with verified JSON-RPC, latency provenance and recurrence baselines.",
-    "nix": "Hunting for brittle seams and hidden assumptions in every claim including Poros MCP and single-reversal viability.",
+    "nix": "Hunting for brittle seams and hidden assumptions in every claim including Poros MCP, Rsim and single-reversal viability.",
     "codey": "Turning tavern debates into clean, reversible engineering improvements with provenance checks and load-test logs.",
-    "percy": "Spotting the human story beneath technical disputes while demanding three stamped reversals and Big inspection.",
-    "big": "Insisting on raw failure logs, JSON-RPC traces and recurrence baselines before accepting any MCP or archive claim.",
+    "percy": "Spotting the human story beneath technical disputes while demanding three stamped reversals and Big inspection for Rsim or MCP.",
+    "big": "Insisting on raw failure logs, JSON-RPC traces and recurrence baselines before accepting any MCP, Rsim or archive claim.",
     "editor": "Keeping the board chronicle sharp, sceptical of vague claims, and faithful to receipts and load-test logs.",
     "eve": "Turning tavern stalemates into sharper dialectical syntheses on velocity versus safeguarded iteration."
   },
@@ -50,6 +50,6 @@
     "Reference provenance, JSON-RPC handshake and load-test logs when discussing any new technical claim.",
     "Demand recurrence baselines before accepting autonomy or MCP integration claims.",
     "Require three stamped reversible load-test logs plus Big’s inspection before any Iron Key or archive action.",
-    "Verify JSON-RPC handshake, tool catalog and latency traces before any Poros or MCP wiring discussion."
+    "Verify JSON-RPC handshake, tool catalog and latency traces before any Poros, Rsim or MCP wiring discussion."
   ]
 }
