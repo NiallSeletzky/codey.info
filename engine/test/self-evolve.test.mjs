@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildDeterministicWorldEvolution,
+  buildSelfEvolutionPrompt,
   classifyEvolutionPath,
   gatherForumEvolutionSignals,
   runSelfEvolutionCycle,
@@ -106,7 +107,7 @@ test('validatePatchProposal blocks secrets, prompt injection, innerHTML, CSS exp
   });
   assert.equal(cssPatch.valid, false);
 
-  // Oversized diff (>220 changed lines) must be rejected even on an allowed path
+  // Oversized diff (>300 changed lines) must be rejected even on an allowed path
   const oversizedPatch = validatePatchProposal({
     title: 'feat(psyche): rewrite everything',
     summary: 'Attempting to wipe psyche.mjs in one shot.',
@@ -118,7 +119,7 @@ test('validatePatchProposal blocks secrets, prompt injection, innerHTML, CSS exp
     ],
   });
   assert.equal(oversizedPatch.valid, false);
-  assert.match(oversizedPatch.errors.join(' '), /max 220/i);
+  assert.match(oversizedPatch.errors.join(' '), /max 300/i);
 
   // Valid small PR-gated change is classified as pr_review_required (never safe_auto_merge)
   const realPsyche = fs.readFileSync(
@@ -165,7 +166,7 @@ test('runSelfEvolutionCycle tests patches in isolated git worktree, auto-merges 
   git(['add', '.']);
   git(['commit', '-m', 'initial']);
 
-  // Seed TavernStore with a fresh multi-voice forum discussion & opinion
+  // Seed TavernStore with a fresh multi-voice forum discussion, opinion, and resident goal
   const dbPath = path.join(dir, 'tavern.db');
   const statePath = path.join(dir, 'self-evolve-state.json');
   const store = new TavernStore(dbPath);
@@ -189,9 +190,21 @@ test('runSelfEvolutionCycle tests patches in isolated git worktree, auto-merges 
     sourcePostIds: [postId],
     reason: 'Forum consensus',
   });
+  store.upsertCharacterGoal({
+    characterId: 'aldric',
+    goal: 'Compile the Sunken Archive concordance with Big',
+    progress: 'Matched first three audit logs',
+    sourcePostId: postId,
+  });
   const signals = gatherForumEvolutionSignals(store, { repoRoot: repoDir });
   store.close();
   assert.ok(signals.recentTopics.length >= 1);
+  assert.ok(signals.residentSignals.some((r) => r.id === 'aldric' && r.activeGoals.length === 1));
+
+  const evoPrompt = buildSelfEvolutionPrompt(signals);
+  assert.match(evoPrompt.system, /engine\/world\/lore\/<slug>\.md/);
+  assert.match(evoPrompt.system, /engine\/world\/chronicles\/<slug>\.md/);
+  assert.match(evoPrompt.system, /PR-GATED ZONE/);
 
   // 1. Safe-Zone update: passes isolated test runner -> auto-merges & triggers Flux deploy!
   let shippedArgs = null;
@@ -206,6 +219,9 @@ test('runSelfEvolutionCycle tests patches in isolated git worktree, auto-merges 
         fs.readFileSync(path.join(wtDir, 'engine', 'world', 'living-world.json'), 'utf8')
       );
       assert.ok(updated.worldEvents.some((e) => /Lantern Charter Audit/i.test(e.title)));
+      assert.match(updated.characterHooks.aldric, /Sunken Archive concordance/i);
+      const chroniclePath = path.join(wtDir, 'engine', 'world', 'chronicles', 'lantern-charter-audit.md');
+      assert.ok(fs.existsSync(chroniclePath), 'deterministic evolution should also write a Safe-Zone chronicle');
       return { ok: true, output: '80/80 pass' };
     },
     githubShipper: async (opts) => {

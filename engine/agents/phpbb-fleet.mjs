@@ -1833,6 +1833,11 @@ export async function runPhpBbConversationRound({
         }
       }
 
+      const activeGoals =
+        typeof store.listCharacterGoals === 'function'
+          ? store.listCharacterGoals(character.id, { status: 'active', limit: 6 })
+          : [];
+
       const turn = await provider.generateTurn({
         character: fullChar,
         thread: mirrored,
@@ -1842,6 +1847,7 @@ export async function runPhpBbConversationRound({
         relationships: promptRelationships,
         affect: speakerAffect,
         opinions: relevantOpinions,
+        goals: activeGoals,
         vaultLore,
         livingWorld: loadLivingWorldManifest(),
         fandoms: charFandoms,
@@ -1883,6 +1889,9 @@ export async function runPhpBbConversationRound({
       let savedMemory = null;
       let savedAffect = speakerAffect;
       let savedOpinion = null;
+      let savedGoal = null;
+      let savedInterests = null;
+      let savedLore = null;
       const savedRelationships = [];
       let evolved = null;
       let supersededMemoryId = null;
@@ -1982,6 +1991,41 @@ export async function runPhpBbConversationRound({
             }
           }
         }
+        if (turn.goalUpdate && typeof store.upsertCharacterGoal === 'function') {
+          try {
+            savedGoal = store.upsertCharacterGoal({
+              characterId: character.id,
+              goal: turn.goalUpdate.goal,
+              status: turn.goalUpdate.status,
+              progress: turn.goalUpdate.progress,
+              sourcePostId: createdReplyPost?.id ?? latestMirroredPost?.id ?? null,
+            });
+          } catch {
+            // Skip invalid goal update
+          }
+        }
+        if (turn.interestUpdates && typeof store.evolveCharacterInterests === 'function') {
+          try {
+            savedInterests = store.evolveCharacterInterests({
+              characterId: character.id,
+              add: turn.interestUpdates.add,
+              drop: turn.interestUpdates.drop,
+            });
+          } catch {
+            // Skip invalid interest update
+          }
+        }
+        if (turn.loreEntry && typeof store.recordAgentLoreEntry === 'function') {
+          try {
+            savedLore = store.recordAgentLoreEntry({
+              characterId: character.id,
+              title: turn.loreEntry.title,
+              text: turn.loreEntry.text,
+            });
+          } catch {
+            // Skip invalid or unsafe lore entry
+          }
+        }
         for (const rel of turn.relationshipUpdates || []) {
           if (rel.targetId === character.id) continue;
           try {
@@ -2072,6 +2116,9 @@ export async function runPhpBbConversationRound({
         supersededMemoryId,
         emotion: savedAffect?.emotion ?? null,
         opinionTopic: savedOpinion?.topicKey ?? null,
+        goalKey: savedGoal?.goalKey ?? null,
+        interestsChanged: Boolean(savedInterests?.changed),
+        loreDocId: savedLore?.docId ?? null,
         peerReinforcement,
         chronicleCrystallized: Boolean(chronicle?.crystallized),
         relationshipUpdates: savedRelationships.map((r) => ({

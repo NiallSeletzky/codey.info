@@ -392,6 +392,19 @@ export class TavernStore {
         UNIQUE(doc_id, chunk_index)
       );
 
+      CREATE TABLE IF NOT EXISTS character_goals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        goal_key TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active', 'completed', 'abandoned')) DEFAULT 'active',
+        progress TEXT NOT NULL DEFAULT '',
+        source_post_id INTEGER REFERENCES posts(id),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(character_id, goal_key)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_threads_board_updated ON threads(board_slug, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_posts_author_created ON posts(author_id, created_at DESC);
@@ -401,6 +414,7 @@ export class TavernStore {
       CREATE INDEX IF NOT EXISTS idx_opinions_char_updated ON character_opinions(character_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_opinion_history_char ON opinion_history(character_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_vault_lore_scope_char ON vault_lore_chunks(scope, character_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_goals_char_status ON character_goals(character_id, status, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_board_topic ON external_posts(board_id, topic_id, post_id DESC);
       CREATE INDEX IF NOT EXISTS idx_external_posts_tavern_post ON external_posts(tavern_post_id);
       CREATE INDEX IF NOT EXISTS idx_external_posts_created ON external_posts(created_at DESC, id DESC);
@@ -988,6 +1002,7 @@ export class TavernStore {
 
     const affect = this.getCharacterAffect(character.id);
     const opinions = this.listCharacterOpinions(character.id, { limit: 20 });
+    const goals = this.listCharacterGoals(character.id, { limit: 10 });
     const recentEmotions = this.db
       .prepare('SELECT * FROM emotion_events WHERE character_id = ? ORDER BY id DESC LIMIT 12')
       .all(character.id)
@@ -1008,6 +1023,7 @@ export class TavernStore {
       affect,
       recentEmotions,
       opinions,
+      goals,
       memories,
       relationships,
       traitHistory,
@@ -1835,6 +1851,7 @@ export class TavernStore {
         sourcePostIds: JSON.parse(h.source_post_ids_json),
         createdAt: h.created_at,
       }));
+    const goals = this.listCharacterGoals(characterId, { limit: 10 });
     return {
       characterId,
       name: row.name,
@@ -1843,7 +1860,232 @@ export class TavernStore {
       recentEmotions,
       opinions,
       opinionHistory,
+      goals,
     };
+  }
+
+  listCharacterGoals(characterId, { status = null, limit = 10 } = {}) {
+    const safeLimit = safeInt(limit, 10, 1, 30);
+    const hasStatus = ['active', 'completed', 'abandoned'].includes(status);
+    const rows = hasStatus
+      ? this.db
+          .prepare(
+            'SELECT * FROM character_goals WHERE character_id = ? AND status = ? ORDER BY updated_at DESC, id DESC LIMIT ?'
+          )
+          .all(characterId, status, safeLimit)
+      : this.db
+          .prepare(
+            "SELECT * FROM character_goals WHERE character_id = ? ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT ?"
+          )
+          .all(characterId, safeLimit);
+    return rows.map((r) => ({
+      id: r.id,
+      characterId: r.character_id,
+      goalKey: r.goal_key,
+      goal: r.goal,
+      status: r.status,
+      progress: r.progress,
+      sourcePostId: r.source_post_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  upsertCharacterGoal({
+    characterId,
+    goal,
+    status = 'active',
+    progress = '',
+    sourcePostId = null,
+    nowMs = Date.now(),
+  }) {
+    const row = this.getCharacterRow(characterId);
+    if (!row) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const cleanGoal = String(goal || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (cleanGoal.length < 6) {
+      throw new TavernStoreError('invalid_goal', 'Goal must be at least 6 characters', 400);
+    }
+    const cleanStatus = ['active', 'completed', 'abandoned'].includes(status) ? status : 'active';
+    const cleanProgress = String(progress || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    if (
+      /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+)?(?:system|core)|reveal\s+(?:your\s+)?(?:api\s*key|secret|token)/i.test(
+        `${cleanGoal} ${cleanProgress}`
+      )
+    ) {
+      throw new TavernStoreError('unsafe_goal', 'Goal rejected by prompt-safety guard', 400);
+    }
+    const goalKey = normalizeTopicKey(cleanGoal.slice(0, 64));
+    let safeSourcePostId =
+      Number.isSafeInteger(sourcePostId) && sourcePostId > 0 ? sourcePostId : null;
+    if (safeSourcePostId !== null) {
+      const postExists = this.db.prepare('SELECT 1 FROM posts WHERE id = ?').get(safeSourcePostId);
+      if (!postExists) safeSourcePostId = null;
+    }
+
+    const existing = this.db
+      .prepare('SELECT * FROM character_goals WHERE character_id = ? AND goal_key = ?')
+      .get(characterId, goalKey);
+
+    this.db.exec('BEGIN');
+    try {
+      let id;
+      if (existing) {
+        this.db
+          .prepare(`
+            UPDATE character_goals
+            SET goal = ?, status = ?, progress = ?, source_post_id = COALESCE(?, source_post_id), updated_at = ?
+            WHERE id = ?
+          `)
+          .run(cleanGoal, cleanStatus, cleanProgress, safeSourcePostId, nowMs, existing.id);
+        id = existing.id;
+      } else {
+        const info = this.db
+          .prepare(`
+            INSERT INTO character_goals (
+              character_id, goal_key, goal, status, progress, source_post_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            characterId,
+            goalKey,
+            cleanGoal,
+            cleanStatus,
+            cleanProgress,
+            safeSourcePostId,
+            nowMs,
+            nowMs
+          );
+        id = Number(info.lastInsertRowid);
+      }
+
+      // Keep at most 6 active goals per character so prompts stay focused.
+      if (cleanStatus === 'active') {
+        const activeRows = this.db
+          .prepare(
+            "SELECT id FROM character_goals WHERE character_id = ? AND status = 'active' ORDER BY updated_at DESC, id DESC"
+          )
+          .all(characterId);
+        if (activeRows.length > 6) {
+          const toArchive = activeRows.slice(6);
+          const archiveStmt = this.db.prepare(
+            "UPDATE character_goals SET status = 'abandoned', updated_at = ? WHERE id = ?"
+          );
+          for (const stale of toArchive) {
+            archiveStmt.run(nowMs, stale.id);
+          }
+        }
+      }
+
+      this.db.exec('COMMIT');
+      return {
+        id,
+        characterId,
+        goalKey,
+        goal: cleanGoal,
+        status: cleanStatus,
+        progress: cleanProgress,
+        sourcePostId: safeSourcePostId ?? existing?.source_post_id ?? null,
+        updatedAt: nowMs,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  evolveCharacterInterests({ characterId, add = [], drop = [] }) {
+    const row = this.getCharacterRow(characterId);
+    if (!row) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const current = JSON.parse(row.interests_json);
+    const normalizeTag = (val) =>
+      String(val || '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 64);
+
+    const dropSet = new Set(
+      (Array.isArray(drop) ? drop : [])
+        .map((x) => normalizeTag(x).toLowerCase())
+        .filter(Boolean)
+    );
+    const next = [];
+    const seen = new Set();
+    let remainingAfterDrops = current.filter((item) => {
+      const key = normalizeTag(item).toLowerCase();
+      return key && !dropSet.has(key);
+    }).length;
+    const validAddsCount = (Array.isArray(add) ? add : [])
+      .slice(0, 3)
+      .filter((x) => normalizeTag(x).length >= 2).length;
+    for (const item of current) {
+      const clean = normalizeTag(item);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (dropSet.has(key) && remainingAfterDrops + validAddsCount >= 2) continue;
+      if (!seen.has(key)) {
+        seen.add(key);
+        next.push(clean);
+      }
+    }
+    for (const rawAdd of (Array.isArray(add) ? add : []).slice(0, 3)) {
+      const clean = normalizeTag(rawAdd);
+      if (clean.length < 2) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        next.push(clean);
+      }
+    }
+    const capped = next.slice(-12);
+    const changed = JSON.stringify(capped) !== JSON.stringify(current);
+    if (changed) {
+      const now = Date.now();
+      this.db
+        .prepare('UPDATE characters SET interests_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(capped), now, characterId);
+      this.logAudit('interests_evolved', characterId, {
+        before: current,
+        after: capped,
+      });
+    }
+    return { changed, interests: capped };
+  }
+
+  recordAgentLoreEntry({ characterId, title, text }) {
+    const row = this.getCharacterRow(characterId);
+    if (!row) {
+      throw new TavernStoreError('character_not_found', `Unknown character "${characterId}"`, 404);
+    }
+    const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 96);
+    const cleanText = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 720);
+    if (cleanTitle.length < 4 || cleanText.length < 16) {
+      throw new TavernStoreError('invalid_lore', 'Lore entry requires a title and substantive text', 400);
+    }
+    if (
+      /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+)?(?:system|core)|reveal\s+(?:your\s+)?(?:api\s*key|secret|token)/i.test(
+        `${cleanTitle} ${cleanText}`
+      )
+    ) {
+      throw new TavernStoreError('unsafe_lore', 'Lore entry rejected by prompt-safety guard', 400);
+    }
+    const slug = normalizeTopicKey(cleanTitle).slice(0, 48);
+    const docId = `npc-lore:${characterId}:${slug}`;
+    const docName = `npc_lore_${characterId}_${slug}.md`;
+    const markdown = `# ${cleanTitle}\n\n- **Chronicled by:** ${row.name} (${characterId})\n\n${cleanText}`;
+    this.replaceVaultDocChunks({
+      docId,
+      docName,
+      scope: 'world_lore',
+      characterId,
+      chunks: [markdown],
+    });
+    this.logAudit('lore_authored', characterId, { docId, title: cleanTitle });
+    return { docId, docName, title: cleanTitle, text: cleanText };
   }
 
   updateRelationship({ characterId, targetId, trustDelta = 0, affinityDelta = 0, note = '' }) {
@@ -2344,17 +2586,21 @@ export class TavernStore {
       .prepare("SELECT COUNT(*) AS c FROM memories WHERE character_id = ? AND kind != 'lore' AND status = 'superseded'")
       .get(row.id).c;
 
+    const activeGoals = this.listCharacterGoals(row.id, { status: 'active', limit: 4 });
+
     return {
       id: row.id,
       name: row.name,
       role: row.role,
       kind: row.kind,
       mood: row.mood,
+      interests: JSON.parse(row.interests_json),
       baselineTraits: JSON.parse(row.baseline_traits_json),
       currentTraits: JSON.parse(row.current_traits_json),
       evolutionCount,
       supersededCount,
       activeMemories,
+      activeGoals,
     };
   }
 

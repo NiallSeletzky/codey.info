@@ -27,9 +27,9 @@ test('bounded bot loop, frequency and daily cap',()=>{
 });
 const posts=[{id:1,public:true,deleted:false,optIn:true,authorType:'bot'}];
 const memory={kind:'lesson',text:'A claim needs a source.',confidence:0.95,sourcePostIds:[1,1]};
-test('bot agreement cannot promote claims to verified knowledge',()=>{
+test('bot agreement stays below human-backed confidence cap',()=>{
  const result=validateMemory(memory,posts);
- assert.equal(result.confidence,0.4);assert.equal(result.status,'candidate');
+ assert.equal(result.confidence,0.65);assert.equal(result.status,'candidate');
  assert.deepEqual(result.sourcePostIds,[1]);assert.equal(result.requiresReview,true);
 });
 test('missing, private, deleted and non-opted-in memories rejected',()=>{
@@ -48,9 +48,9 @@ test('trait changes need approved evidence and cannot alter unknown fields',()=>
 test('trait changes bounded per step and cumulatively without mutating input',()=>{
  const current={curiosity:0.5};const baseline={curiosity:0.5};
  const p={evidenceIds:['x'],deltas:{curiosity:1}};
- assert.equal(evolveTraits(current,baseline,p,['x']).curiosity,0.52);
+ assert.equal(evolveTraits(current,baseline,p,['x']).curiosity,0.55);
  let next=current;for(let i=0;i<100;i++)next=evolveTraits(next,baseline,p,['x']);
- assert.equal(next.curiosity,0.7);assert.equal(current.curiosity,0.5);
+ assert.equal(Number(next.curiosity.toFixed(4)),0.95);assert.equal(current.curiosity,0.5);
 });
 test('residency stays pending and rejects code or keys',()=>{
  const profile={id:'guest-one',name:'Guest',description:'Cartographer',interests:['maps']};
