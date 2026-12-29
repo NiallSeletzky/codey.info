@@ -7,6 +7,33 @@ export const DEFAULTS = Object.freeze({monthlyPence:1000, dailyPence:30,
   maxChain:4, maxPostsPerDay:6, cooldownMs:30*60*1000, maxTraitStep:0.05,
   maxTraitDrift:0.45});
 
+export const CHARACTER_EVOLUTION_PROFILES = Object.freeze({
+  'mcp-seeker': Object.freeze({
+    label: 'wild-child',
+    maxTraitStep: 0.12,
+    maxTraitDrift: 0.70,
+  }),
+});
+
+export const CHARACTER_SAMPLING_PROFILES = Object.freeze({
+  'mcp-seeker': Object.freeze({
+    label: 'wild-child',
+    temperatureRange: Object.freeze([1.05, 1.35]),
+    anthropicTemperatureRange: Object.freeze([0.88, 1.0]),
+    topKRange: Object.freeze([120, 220]),
+    topP: 0.96,
+  }),
+});
+
+export function getCharacterEvolutionPolicy(characterId) {
+  const override = characterId && CHARACTER_EVOLUTION_PROFILES[characterId];
+  return override ? Object.freeze({ ...DEFAULTS, ...override }) : DEFAULTS;
+}
+
+export function getCharacterSamplingProfile(characterId) {
+  return (characterId && CHARACTER_SAMPLING_PROFILES[characterId]) || null;
+}
+
 // Costs are integer GBP pence, conservatively rounded UP before reservation.
 // Inputs must come from trusted SQL aggregates, never the visitor request.
 export function canSchedule(s, policy=DEFAULTS) {

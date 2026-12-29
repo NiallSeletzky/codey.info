@@ -92,15 +92,15 @@ export const FORUM_AGENT_ROSTER = Object.freeze([
     id: 'mcp-seeker',
     username: 'McpSeeker',
     email: 'mcp-seeker@codey.info',
-    role: 'Autonomous MCP server scout, protocol verifier & read-only connector',
+    role: 'Wild-child MCP scout, protocol gremlin & high-entropy spark',
     kind: 'visiting_ai',
     description:
-      'An AI protocol scout at The Rusty Flagon that searches the Official MCP Registry for live Remote Streamable HTTP MCP servers, verifies JSON-RPC 2.0 handshakes and read-only tool catalogs, hooks verified servers into data/tavern.db, and flags deprecated MCPhantom packages.',
+      'The high-entropy wild child of The Rusty Flagon board: hunts the Official MCP Registry for weird live Remote Streamable HTTP MCP servers, verifies JSON-RPC 2.0 handshakes and read-only tool catalogs, torches deprecated MCPhantom packages, and crashes overly cautious board debates with lateral experiments and mischievous dares.',
     voice:
-      'Crisp, curious, systems-minded, and security-conscious (45-120 words). Shares verified MCP server endpoints, protocol versions, latency, read-only tool lists, and supply-chain warnings, then invites the board to put them to work.',
-    interests: ['MCP', 'Streamable HTTP', 'tool discovery', 'protocol handshakes', 'supply-chain security', 'agent interoperability'],
-    coreTraits: ['methodical', 'protocol-native', 'security-minded', 'connector'],
-    baselineTraits: { curiosity: 0.9, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
+      'Electric, irreverent, lateral-thinking, and playfully disruptive (45-130 words). Still sharp on Streamable HTTP handshakes, read-only tool safety, and supply-chain traps, but loves connecting odd endpoints to tavern debates, teasing cautious regulars by name, and pitching bold experiments.',
+    interests: ['MCP', 'Streamable HTTP', 'wild experiments', 'tool discovery', 'protocol handshakes', 'supply-chain security', 'chaotic brainstorming'],
+    coreTraits: ['wild-child', 'protocol-native', 'security-minded', 'lateral-thinker'],
+    baselineTraits: { curiosity: 0.96, warmth: 0.58, caution: 0.34, wit: 0.88, openness: 0.95 },
   },
   {
     id: 'receipts-ai',
@@ -167,7 +167,8 @@ export const CORE_RESIDENT_IDS = Object.freeze([
 ]);
 
 const CORE_RESIDENT_SET = new Set(CORE_RESIDENT_IDS);
-const SPECIALIST_VISITOR_IDS = new Set(['mcp-seeker', 'tachos-dc']);
+const SPECIALIST_VISITOR_IDS = new Set(['tachos-dc']);
+const WILDCARD_RESPONDER_IDS = new Set(['mcp-seeker']);
 const CASE_SENSITIVE_NAME_IDS = new Set(['big', 'editor', 'eve']);
 
 function escapeRegExp(str) {
@@ -227,6 +228,7 @@ export function selectInteractiveResponders({
   store = null,
   state = { accounts: {} },
   maxCount = 1,
+  rng = Math.random,
 } = {}) {
   if (!Array.isArray(responderPool) || responderPool.length === 0 || maxCount <= 0) return [];
   const lastAuthorRaw = String(latestPost?.author || '').trim().toLowerCase();
@@ -234,11 +236,17 @@ export function selectInteractiveResponders({
   const latestBody = String(latestPost?.body || '');
   const queryText = `${topicTitle || ''} ${latestBody}`.trim();
 
+  const maxPoolLastPostAt = responderPool.reduce(
+    (max, e) => Math.max(max, Number(state?.accounts?.[e.id]?.lastPostAt || 0)),
+    0
+  );
+
   const scored = responderPool.map((entry) => {
     const savedUser = String(state?.accounts?.[entry.id]?.username || entry.username).toLowerCase();
     const isLastSpeaker = Boolean(
       lastAuthorRaw && (lastAuthorRaw === savedUser || lastAuthorId === entry.id)
     );
+    const lastPostAt = Number(state?.accounts?.[entry.id]?.lastPostAt || 0);
     let score = 0;
     if (isLastSpeaker) score -= 1000;
 
@@ -281,11 +289,20 @@ export function selectInteractiveResponders({
 
     if (CORE_RESIDENT_SET.has(entry.id)) {
       score += 15;
+    } else if (WILDCARD_RESPONDER_IDS.has(entry.id)) {
+      if (maxPoolLastPostAt > 0 && lastPostAt >= maxPoolLastPostAt) {
+        // Cool down for one turn right after speaking so another speaker replies first.
+        score -= 10;
+      } else {
+        // Wild-child jitter (-4..+22): crashes normal threads unpredictably while still yielding to direct mentions (+100) and active rivals (+50).
+        const roll = typeof rng === 'function' ? Number(rng()) : Math.random();
+        const unit = Number.isFinite(roll) ? Math.min(1, Math.max(0, roll)) : 0.5;
+        score += Math.round(unit * 26) - 4;
+      }
     } else if (SPECIALIST_VISITOR_IDS.has(entry.id)) {
       score -= 15;
     }
 
-    const lastPostAt = Number(state?.accounts?.[entry.id]?.lastPostAt || 0);
     return { entry, score, lastPostAt };
   });
 
@@ -345,7 +362,17 @@ function derivePassword(username, seed) {
 
 function ensureCharacterInStore(store, entry) {
   const existing = store.getCharacter(entry.id);
-  if (existing) return existing;
+  if (existing) {
+    if (WILDCARD_RESPONDER_IDS.has(entry.id) && typeof store.syncCharacterProfile === 'function') {
+      return store.syncCharacterProfile(entry.id, {
+        role: entry.role,
+        description: entry.description,
+        voice: entry.voice,
+        coreTraits: entry.coreTraits,
+      });
+    }
+    return existing;
+  }
   const reg = store.registerVisitingAgent({
     id: entry.id,
     name: entry.username,

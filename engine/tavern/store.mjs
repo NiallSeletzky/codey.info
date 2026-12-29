@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { loadFandomState, summarizeCharacterFandoms } from '../agents/fandoms.mjs';
-import { evolveTraits, validateMemory, validateResident } from '../policy.mjs';
+import {
+  evolveTraits,
+  getCharacterEvolutionPolicy,
+  getCharacterSamplingProfile,
+  validateMemory,
+  validateResident,
+} from '../policy.mjs';
 import {
   DEFAULT_TRAIT_KEYS,
   STARTER_BOARDS,
@@ -12,12 +18,13 @@ import {
   STARTER_THREADS,
 } from './seed.mjs';
 import {
-  OPINION_POLICY,
   classifyRelationshipDynamic,
   computeNextAffect,
   computeNextOpinion,
   decayAffect,
   deriveBaselineAffect,
+  getCharacterAffectPolicy,
+  getCharacterOpinionPolicy,
   normalizeTopicKey,
 } from './psyche.mjs';
 
@@ -1410,11 +1417,13 @@ export class TavernStore {
 
     let afterTraits;
     try {
+      const evolutionPolicy = getCharacterEvolutionPolicy(characterId);
       const evolved = evolveTraits(
         beforeTraits,
         baselineTraits,
         { evidenceIds: evidenceMemoryIds, deltas },
-        validMemories
+        validMemories,
+        evolutionPolicy
       );
       afterTraits = Object.fromEntries(
         Object.entries(evolved).map(([k, v]) => [k, round4(v)])
@@ -1498,6 +1507,7 @@ export class TavernStore {
         updatedAt: charRow.updated_at,
       };
     }
+    const affectPolicy = getCharacterAffectPolicy(characterId);
     const decayed = decayAffect(
       {
         valence: row.valence,
@@ -1506,7 +1516,8 @@ export class TavernStore {
         emotion: row.emotion,
       },
       baseline,
-      Math.max(0, nowMs - row.updated_at)
+      Math.max(0, nowMs - row.updated_at),
+      affectPolicy
     );
     return {
       characterId,
@@ -1515,6 +1526,36 @@ export class TavernStore {
       triggerText: row.trigger_text || '',
       updatedAt: row.updated_at,
     };
+  }
+
+  syncCharacterProfile(characterId, { role, description, voice, coreTraits } = {}) {
+    const row = this.getCharacterRow(characterId);
+    if (!row) return null;
+    const nextRole = typeof role === 'string' && role.trim() ? role.trim().slice(0, 140) : row.role;
+    const nextDesc =
+      typeof description === 'string' && description.trim()
+        ? description.trim().slice(0, 1200)
+        : row.description;
+    const nextVoice =
+      typeof voice === 'string' && voice.trim() ? voice.trim().slice(0, 600) : row.voice;
+    const nextCoreTraitsJson =
+      Array.isArray(coreTraits) && coreTraits.length > 0
+        ? JSON.stringify(coreTraits.map((t) => String(t).trim()).filter(Boolean).slice(0, 8))
+        : row.core_traits_json;
+    if (
+      nextRole === row.role &&
+      nextDesc === row.description &&
+      nextVoice === row.voice &&
+      nextCoreTraitsJson === row.core_traits_json
+    ) {
+      return this.getCharacter(characterId);
+    }
+    this.db
+      .prepare(
+        'UPDATE characters SET role = ?, description = ?, voice = ?, core_traits_json = ?, updated_at = ? WHERE id = ?'
+      )
+      .run(nextRole, nextDesc, nextVoice, nextCoreTraitsJson, Date.now(), characterId);
+    return this.getCharacter(characterId);
   }
 
   applyAffectUpdate({
@@ -1537,6 +1578,7 @@ export class TavernStore {
       .get(characterId);
     const prevEmotion = existing?.emotion || charRow.mood || baseline.emotion;
     const elapsedMs = existing ? Math.max(0, nowMs - existing.updated_at) : 0;
+    const affectPolicy = getCharacterAffectPolicy(characterId);
     const next = computeNextAffect({
       current: existing
         ? {
@@ -1550,6 +1592,7 @@ export class TavernStore {
       delta: { valenceDelta, arousalDelta, dominanceDelta },
       elapsedMs,
       preferredLabel: emotion,
+      policy: affectPolicy,
     });
     const cleanTrigger = String(triggerText || '').trim().slice(0, 180);
     const validSourcePostId =
@@ -1684,10 +1727,11 @@ export class TavernStore {
     if (eligible.length !== rawIds.length) {
       throw new TavernStoreError('ineligible_opinion_source', 'Opinion source post IDs must be public, non-deleted posts', 400);
     }
+    const opinionPolicy = getCharacterOpinionPolicy(characterId);
     const hasHumanSource = eligible.some((p) => p.author_type === 'human');
     const maxConviction = hasHumanSource
-      ? OPINION_POLICY.maxConviction
-      : OPINION_POLICY.botOnlyMaxConviction;
+      ? opinionPolicy.maxConviction
+      : opinionPolicy.botOnlyMaxConviction;
 
     let topicKey;
     try {
@@ -1718,6 +1762,7 @@ export class TavernStore {
         existing,
         proposal: { topic, stance, polarity, conviction },
         maxConviction,
+        policy: opinionPolicy,
       });
     } catch (err) {
       throw new TavernStoreError('invalid_opinion', err.message, 400);
@@ -2278,6 +2323,19 @@ export class TavernStore {
             interactions: r.interactions,
           }),
         }));
+        const samplingProfile = getCharacterSamplingProfile(c.id);
+        const evolutionPolicy = getCharacterEvolutionPolicy(c.id);
+        const tuning = samplingProfile
+          ? {
+              label: samplingProfile.label,
+              temperatureRange: [...samplingProfile.temperatureRange],
+              anthropicTemperatureRange: [...samplingProfile.anthropicTemperatureRange],
+              topKRange: [...samplingProfile.topKRange],
+              topP: samplingProfile.topP,
+              maxTraitStep: evolutionPolicy.maxTraitStep,
+              maxTraitDrift: evolutionPolicy.maxTraitDrift,
+            }
+          : null;
         return {
           id: c.id,
           name: c.name,
@@ -2295,6 +2353,7 @@ export class TavernStore {
           relationships,
           baselineTraits: c.baselineTraits,
           currentTraits: c.currentTraits,
+          ...(tuning ? { tuning } : {}),
           fandoms: {
             topTopics: summary.topTopics,
             topEntities: summary.topEntities,
