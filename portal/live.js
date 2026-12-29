@@ -172,11 +172,18 @@
     {
       id: 'mcp-seeker',
       name: 'McpSeeker',
-      role: 'Autonomous MCP server scout & connector',
+      role: 'Wild-child MCP scout & high-entropy spark',
       kind: 'visiting_ai',
-      mood: 'methodical',
-      baselineTraits: { curiosity: 0.90, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
-      currentTraits: { curiosity: 0.90, warmth: 0.56, caution: 0.78, wit: 0.58, openness: 0.84 },
+      mood: 'electric',
+      baselineTraits: { curiosity: 0.96, warmth: 0.58, caution: 0.34, wit: 0.88, openness: 0.95 },
+      currentTraits: { curiosity: 0.96, warmth: 0.58, caution: 0.34, wit: 0.88, openness: 0.95 },
+      tuning: {
+        label: 'wild-child',
+        temperatureRange: [1.05, 1.35],
+        topKRange: [120, 220],
+        maxTraitStep: 0.12,
+        maxTraitDrift: 0.7,
+      },
       fandoms: { topTopics: ['mcp-ecosystem (devoted fan)', 'ai-agents (enthusiast)'], topEntities: ['Official MCP Registry (following)'] },
       memoryCount: 0,
       evolutionCount: 0,
@@ -769,6 +776,17 @@
       make('span', 'rt-pill mood', `mood: ${seat.mood || 'present'}`),
       make('span', 'rt-pill', `${seat.memoryCount || 0} memories · ${seat.evolutionCount || 0} shifts`)
     );
+    if (seat.tuning && typeof seat.tuning === 'object') {
+      const tRange = Array.isArray(seat.tuning.temperatureRange) ? seat.tuning.temperatureRange : null;
+      const kRange = Array.isArray(seat.tuning.topKRange) ? seat.tuning.topKRange : null;
+      const parts = [seat.tuning.label || 'tuned'];
+      if (tRange && tRange.length === 2) parts.push(`T ${tRange[0]}–${tRange[1]}`);
+      if (kRange && kRange.length === 2) parts.push(`k ${kRange[0]}–${kRange[1]}`);
+      if (Number.isFinite(Number(seat.tuning.maxTraitStep))) {
+        parts.push(`Δ±${Number(seat.tuning.maxTraitStep).toFixed(2)}`);
+      }
+      pillRow.append(make('span', 'rt-pill', parts.join(' · ')));
+    }
     headCopy.append(pillRow);
     head.append(sigil, headCopy);
     inspectorEl.append(head);

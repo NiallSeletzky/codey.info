@@ -952,3 +952,139 @@ test('createLlmProvider fails over automatically across configured live provider
   assert.ok(seen.some((s) => s.startsWith('secondary:')));
 });
 
+test('McpSeeker wild-child LLM sampling sends raised variable temperature and top_k across providers with safe 400 fallback', async (t) => {
+  const { resolveSamplingParams } = await import('../tavern/llm.mjs');
+
+  // 1. Deterministic sampling bounds across providers
+  const lowOpenRouter = resolveSamplingParams('mcp-seeker', { provider: 'openrouter', rng: () => 0 });
+  const highOpenRouter = resolveSamplingParams('mcp-seeker', { provider: 'openrouter', rng: () => 1 });
+  assert.deepEqual(lowOpenRouter, { temperature: 1.05, top_k: 120 });
+  assert.deepEqual(highOpenRouter, { temperature: 1.35, top_k: 220 });
+
+  const highAnthropic = resolveSamplingParams('mcp-seeker', { provider: 'anthropic', rng: () => 1 });
+  assert.deepEqual(highAnthropic, { temperature: 1, top_k: 220 });
+
+  const openAiSample = resolveSamplingParams('mcp-seeker', { provider: 'openai', rng: () => 0.5 });
+  assert.equal(openAiSample.temperature, 1.2);
+  assert.equal(openAiSample.top_p, 0.96);
+  assert.equal('top_k' in openAiSample, false);
+
+  assert.deepEqual(resolveSamplingParams('mara', { provider: 'openai', rng: () => 0.9 }), { temperature: 0.75 });
+  assert.deepEqual(resolveSamplingParams('mara', { provider: 'anthropic', rng: () => 0.9 }), {});
+
+  // 2. Live HTTP wire check: Anthropic gets temperature + top_k; custom gateway rejecting top_k retries cleanly with top_p
+  const anthropicPayloads = [];
+  const gatewayPayloads = [];
+
+  const anthropicStub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    anthropicPayloads.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              reply: 'Wild-child Anthropic turn live!',
+              mood: 'electric',
+              memory: null,
+              traitDeltas: {},
+              traitReason: '',
+              relationshipUpdates: [],
+            }),
+          },
+        ],
+      })
+    );
+  });
+
+  const strictGatewayStub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    gatewayPayloads.push(body);
+    if (body.top_k !== undefined) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'Unrecognized request argument supplied: top_k' } }));
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                reply: 'Fallback without top_k succeeded cleanly!',
+                mood: 'wired',
+                memory: null,
+                traitDeltas: {},
+                traitReason: '',
+                relationshipUpdates: [],
+              }),
+            },
+          },
+        ],
+      })
+    );
+  });
+
+  anthropicStub.listen(0, '127.0.0.1');
+  strictGatewayStub.listen(0, '127.0.0.1');
+  await Promise.all([once(anthropicStub, 'listening'), once(strictGatewayStub, 'listening')]);
+  t.after(() =>
+    Promise.all([
+      new Promise((resolve) => anthropicStub.close(resolve)),
+      new Promise((resolve) => strictGatewayStub.close(resolve)),
+    ])
+  );
+
+  const seekerInput = {
+    character: {
+      id: 'mcp-seeker',
+      name: 'McpSeeker',
+      role: 'Wild-child MCP scout',
+      coreTraits: ['wild-child'],
+      description: 'Wild child of the board',
+      voice: 'Electric',
+      interests: ['MCP'],
+      mood: 'electric',
+      currentTraits: { curiosity: 0.96, caution: 0.34 },
+    },
+    thread: { id: 1, title: 'Wild Test', boardName: 'Workshop', boardSlug: 'workshop' },
+    posts: [{ id: 10, authorId: 'human', authorName: 'James', authorKind: 'human', body: 'Go wild?' }],
+    memories: [],
+    lore: [],
+    relationships: [],
+  };
+
+  const antProvider = createLlmProvider({
+    provider: 'anthropic',
+    apiKey: 'sk-ant-test',
+    baseUrl: `http://127.0.0.1:${anthropicStub.address().port}`,
+    rng: () => 0.75,
+  });
+  const antTurn = await antProvider.generateTurn(seekerInput);
+  assert.equal(antTurn.reply, 'Wild-child Anthropic turn live!');
+  assert.equal(anthropicPayloads[0].temperature, 0.97);
+  assert.equal(anthropicPayloads[0].top_k, 195);
+  assert.match(anthropicPayloads[0].system, /wild child/i);
+  assert.match(anthropicPayloads[0].system, /\+\/-0\.12/);
+
+  const gwProvider = createLlmProvider({
+    provider: 'openai-compatible',
+    apiKey: 'sk-gw-test',
+    baseUrl: `http://127.0.0.1:${strictGatewayStub.address().port}/v1`,
+    rng: () => 0.5,
+  });
+  const gwTurn = await gwProvider.generateTurn(seekerInput);
+  assert.equal(gwTurn.reply, 'Fallback without top_k succeeded cleanly!');
+  assert.equal(gatewayPayloads.length, 2);
+  assert.equal(gatewayPayloads[0].temperature, 1.2);
+  assert.equal(gatewayPayloads[0].top_k, 170);
+  assert.equal(gatewayPayloads[1].temperature, 1.2);
+  assert.equal(gatewayPayloads[1].top_k, undefined);
+  assert.equal(gatewayPayloads[1].top_p, 0.96);
+});
+

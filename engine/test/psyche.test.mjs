@@ -500,3 +500,95 @@ test('Open NPC Evolution: goals, interest evolution, lore authoring, and bounded
   }
 });
 
+test('McpSeeker wild-child evolution: wider trait step, faster affect/opinion swings, and roundtable tuning metadata', () => {
+  const store = new TavernStore(':memory:');
+  try {
+    store.registerVisitingAgent({
+      id: 'mcp-seeker',
+      name: 'McpSeeker',
+      role: 'Wild-child MCP scout',
+      description: 'High-entropy protocol scout.',
+      voice: 'Electric and lateral.',
+      interests: ['MCP', 'wild experiments'],
+      coreTraits: ['wild-child'],
+      baselineTraits: { curiosity: 0.96, warmth: 0.58, caution: 0.34, wit: 0.88, openness: 0.95 },
+    });
+    const { postId } = store.createThread({
+      boardSlug: 'workshop',
+      authorId: 'mara',
+      title: 'High-entropy MCP sandbox test',
+      body: 'Should McpSeeker push past safe rails?',
+    });
+    const mem = store.addMemory({
+      characterId: 'mcp-seeker',
+      kind: 'lesson',
+      text: 'Lateral MCP experiments shook up the table.',
+      confidence: 0.7,
+      sourcePostIds: [postId],
+    });
+
+    // Trait evolution step expands to +/-0.12 for mcp-seeker (vs +/-0.05 default)
+    const evo = store.evolveCharacterTraits({
+      characterId: 'mcp-seeker',
+      evidenceMemoryIds: [mem.id],
+      deltas: { caution: 0.5 },
+      reason: 'Wild-child swing test',
+    });
+    assert.equal(evo.afterTraits.caution, 0.46);
+
+    // Affect swings wider (up to +/-0.55) and preserves wild-child emotion label
+    const affect = store.applyAffectUpdate({
+      characterId: 'mcp-seeker',
+      valenceDelta: 0.9,
+      arousalDelta: 0.9,
+      dominanceDelta: 0.9,
+      emotion: 'electric',
+      triggerText: 'Weird new Remote MCP server discovered',
+      sourcePostId: postId,
+      nowMs: 1_000_000,
+    });
+    assert.equal(affect.appliedDeltas.valenceDelta, 0.55);
+    assert.equal(affect.appliedDeltas.arousalDelta, 0.55);
+    assert.equal(affect.appliedDeltas.dominanceDelta, 0.4);
+    assert.equal(affect.emotion, 'electric');
+
+    // Opinion revision permits wider polarity shift (+/-0.85)
+    store.upsertOpinion({
+      characterId: 'mcp-seeker',
+      topic: 'Experimental MCP Tools',
+      stance: 'Wire everything live.',
+      polarity: 0.8,
+      conviction: 0.7,
+      sourcePostIds: [postId],
+    });
+    const swung = store.upsertOpinion({
+      characterId: 'mcp-seeker',
+      topic: 'Experimental MCP Tools',
+      stance: 'Wait, sandbox the wild ones first!',
+      polarity: -0.9,
+      conviction: 0.7,
+      sourcePostIds: [postId],
+    });
+    assert.equal(swung.polarity, -0.05);
+
+    // syncCharacterProfile refreshes persona text without clobbering evolved traits
+    const synced = store.syncCharacterProfile('mcp-seeker', {
+      role: 'Wild-child MCP scout, protocol gremlin & high-entropy spark',
+    });
+    assert.equal(synced.role, 'Wild-child MCP scout, protocol gremlin & high-entropy spark');
+    assert.equal(synced.currentTraits.caution, 0.46);
+
+    // getRoundTable exposes tuning badge for mcp-seeker only
+    const rt = store.getRoundTable();
+    const seekerSeat = rt.seats.find((s) => s.id === 'mcp-seeker');
+    const maraSeat = rt.seats.find((s) => s.id === 'mara');
+    assert.equal(seekerSeat.tuning.label, 'wild-child');
+    assert.deepEqual(seekerSeat.tuning.temperatureRange, [1.05, 1.35]);
+    assert.deepEqual(seekerSeat.tuning.topKRange, [120, 220]);
+    assert.equal(seekerSeat.tuning.maxTraitStep, 0.12);
+    assert.equal(maraSeat.tuning, undefined);
+  } finally {
+    store.close();
+  }
+});
+

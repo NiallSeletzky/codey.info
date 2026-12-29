@@ -2239,6 +2239,29 @@ test('Interactive & proactive NPC fleet: deeper threads (>5 replies), mention/ri
   });
   assert.equal(rivalPick[0].id, 'aldric', 'Active rival must jump in ahead of unmentioned utility/older speakers');
 
+  // 2b. McpSeeker wild-child jitter crashes unmentioned non-rival threads on high rolls, then cools down right after speaking
+  const wildCrashPick = selectInteractiveResponders({
+    responderPool: [percyEntry, mcpEntry],
+    latestPost: { author: 'Mara', body: 'Quiet evening by the hearth tonight.' },
+    topicTitle: 'Quiet evening',
+    store: memStore,
+    state: { accounts: { percy: { lastPostAt: 200 }, 'mcp-seeker': { lastPostAt: 100 } } },
+    maxCount: 1,
+    rng: () => 0.95,
+  });
+  assert.equal(wildCrashPick[0].id, 'mcp-seeker', 'McpSeeker must crash normal threads on a high wildcard roll');
+
+  const wildCooldownPick = selectInteractiveResponders({
+    responderPool: [percyEntry, mcpEntry],
+    latestPost: null,
+    topicTitle: 'Next turn',
+    store: memStore,
+    state: { accounts: { percy: { lastPostAt: 100 }, 'mcp-seeker': { lastPostAt: 500 } } },
+    maxCount: 1,
+    rng: () => 0.99,
+  });
+  assert.equal(wildCooldownPick[0].id, 'percy', 'McpSeeker must cool down for one turn right after speaking');
+
   // 3. Default AI chain cap (18) allows threads to keep going smoothly past the old 5-reply (6-post) wall
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-proactive-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

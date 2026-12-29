@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canSchedule,validateMemory,evolveTraits,validateResident} from '../policy.mjs';
+import {
+  canSchedule,
+  validateMemory,
+  evolveTraits,
+  validateResident,
+  getCharacterEvolutionPolicy,
+  getCharacterSamplingProfile,
+} from '../policy.mjs';
 const job=()=>({paused:false,approved:true,roomAllowed:true,monthlySpent:0,monthlyReserved:0,
  dailySpent:0,dailyReserved:0,estimatedPence:2,chainDepth:0,postsToday:0,now:2000000,lastPostAt:0});
 test('eligible job and exact budget boundary',()=>{
@@ -51,6 +58,23 @@ test('trait changes bounded per step and cumulatively without mutating input',()
  assert.equal(evolveTraits(current,baseline,p,['x']).curiosity,0.55);
  let next=current;for(let i=0;i<100;i++)next=evolveTraits(next,baseline,p,['x']);
  assert.equal(Number(next.curiosity.toFixed(4)),0.95);assert.equal(current.curiosity,0.5);
+});
+test('mcp-seeker wild-child profile widens bounded trait evolution and sampling without relaxing defaults',()=>{
+ const wildEvo=getCharacterEvolutionPolicy('mcp-seeker');
+ const defaultEvo=getCharacterEvolutionPolicy('mara');
+ assert.equal(wildEvo.maxTraitStep,0.12);
+ assert.equal(wildEvo.maxTraitDrift,0.70);
+ assert.equal(defaultEvo.maxTraitStep,0.05);
+ assert.equal(defaultEvo.maxTraitDrift,0.45);
+ const stepped=evolveTraits({caution:0.3},{caution:0.3},{evidenceIds:['m1'],deltas:{caution:1}},['m1'],wildEvo);
+ assert.equal(Number(stepped.caution.toFixed(4)),0.42);
+ let drifted=stepped;for(let i=0;i<20;i++)drifted=evolveTraits(drifted,{caution:0.3},{evidenceIds:['m1'],deltas:{caution:1}},['m1'],wildEvo);
+ assert.equal(Number(drifted.caution.toFixed(4)),1.0);
+ const sampling=getCharacterSamplingProfile('mcp-seeker');
+ assert.equal(sampling.label,'wild-child');
+ assert.deepEqual(sampling.temperatureRange,[1.05,1.35]);
+ assert.deepEqual(sampling.topKRange,[120,220]);
+ assert.equal(getCharacterSamplingProfile('mara'),null);
 });
 test('residency stays pending and rejects code or keys',()=>{
  const profile={id:'guest-one',name:'Guest',description:'Cartographer',interests:['maps']};

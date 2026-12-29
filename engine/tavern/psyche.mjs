@@ -27,6 +27,31 @@ export const OPINION_POLICY = Object.freeze({
   botOnlyMaxConviction: 0.82,
 });
 
+export const CHARACTER_PSYCHE_PROFILES = Object.freeze({
+  'mcp-seeker': Object.freeze({
+    affect: Object.freeze({
+      ...AFFECT_POLICY,
+      maxValenceStep: 0.55,
+      maxArousalStep: 0.55,
+      maxDominanceStep: 0.4,
+      halfLifeHours: 16,
+    }),
+    opinion: Object.freeze({
+      ...OPINION_POLICY,
+      maxPolarityShift: 0.85,
+      maxConvictionShift: 0.5,
+    }),
+  }),
+});
+
+export function getCharacterAffectPolicy(characterId) {
+  return (characterId && CHARACTER_PSYCHE_PROFILES[characterId]?.affect) || AFFECT_POLICY;
+}
+
+export function getCharacterOpinionPolicy(characterId) {
+  return (characterId && CHARACTER_PSYCHE_PROFILES[characterId]?.opinion) || OPINION_POLICY;
+}
+
 const EMOTION_POLARITY = Object.freeze({
   // Positive affect
   delighted: 1,
@@ -39,6 +64,9 @@ const EMOTION_POLARITY = Object.freeze({
   content: 1,
   proud: 1,
   fond: 1,
+  electric: 1,
+  mischievous: 1,
+  wired: 1,
   // Neutral / reflective affect
   reflective: 0,
   observant: 0,
@@ -50,6 +78,9 @@ const EMOTION_POLARITY = Object.freeze({
   grounded: 0,
   nostalgic: 0,
   alert: 0,
+  restless: 0,
+  impulsive: 0,
+  feral: 0,
   // Negative / guarded affect
   sceptical: -1,
   skeptical: -1,
@@ -63,6 +94,7 @@ const EMOTION_POLARITY = Object.freeze({
   provoked: -1,
   melancholy: -1,
   frustrated: -1,
+  unruly: -1,
 });
 
 export function deriveBaselineAffect(baselineTraits = {}) {
