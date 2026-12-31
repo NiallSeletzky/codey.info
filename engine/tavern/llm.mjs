@@ -1168,7 +1168,7 @@ export async function evaluateTavernDecisions({
   }
 }
 
-function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
+function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs, thinkingLevel = 'minimal' }) {
   if (!apiKey) {
     throw new LlmProviderError('gemini_api_key_missing');
   }
@@ -1176,13 +1176,17 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
   const requestedModel = String(model || DEFAULT_GEMINI_MODEL).trim();
   const resolvedModel = RETIRED_GEMINI_MODELS[requestedModel] || requestedModel;
   const endpoint = `${normalizedBase}/interactions`;
+  const effectiveTimeoutMs = Math.max(Number(timeoutMs) || 20000, 35000);
+  const safeThinking = ['minimal', 'low', 'medium', 'high'].includes(String(thinkingLevel || '').toLowerCase())
+    ? String(thinkingLevel).toLowerCase()
+    : 'minimal';
 
   async function callInteraction({ system, user }) {
     let response;
     try {
       response = await fetch(endpoint, {
         method: 'POST',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(effectiveTimeoutMs),
         headers: {
           'content-type': 'application/json',
           'x-goog-api-key': apiKey,
@@ -1197,7 +1201,8 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
             mime_type: 'application/json',
           },
           generation_config: {
-            max_output_tokens: 900,
+            max_output_tokens: 2048,
+            thinking_level: safeThinking,
           },
         }),
       });
@@ -1214,7 +1219,11 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
     } catch {
       throw new LlmProviderError('gemini_invalid_json', response.status);
     }
-    return extractGeminiInteractionText(data);
+    const text = extractGeminiInteractionText(data);
+    if (!text) {
+      throw new LlmProviderError('gemini_empty_output', response.status);
+    }
+    return text;
   }
 
   return {
@@ -1369,6 +1378,10 @@ function createFailoverProvider(providers) {
         return await candidate[method](input);
       } catch (err) {
         lastError = err;
+        const statusPart = err?.status ? ` (HTTP ${err.status})` : '';
+        console.error(
+          `[tavern-llm] failover (${method}): ${candidate.info.provider} (${candidate.info.model}) failed: ${err?.code || err?.message || 'error'}${statusPart}`
+        );
       }
     }
     throw lastError || new LlmProviderError('all_llm_providers_failed');

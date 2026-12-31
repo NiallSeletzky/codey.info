@@ -1179,6 +1179,8 @@ test('createLlmProvider supports Google Gemini Interactions API (with retired mo
   assert.equal(seen[0].keyHeader, 'AIza-test-key');
   assert.equal(seen[0].body.model, 'gemini-helium');
   assert.equal(seen[0].body.response_format?.mime_type, 'application/json');
+  assert.equal(seen[0].body.generation_config?.thinking_level, 'minimal');
+  assert.ok(seen[0].body.generation_config?.max_output_tokens >= 2048);
 
   const decision = await evaluateTavernDecisions({
     apiKey: 'AIza-test-key',
