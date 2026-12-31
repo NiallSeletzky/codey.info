@@ -1088,21 +1088,96 @@ function createAnthropicProvider({ apiKey, model, baseUrl, timeoutMs, rng = Math
   };
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-helium';
+const DEFAULT_GEMINI_DECISION_MODEL = 'gemini-decision-2';
+
 const RETIRED_GEMINI_MODELS = Object.freeze({
-  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
-  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-2.5-flash': DEFAULT_GEMINI_MODEL,
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-4-neon',
+  'gemini-2.0-flash': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-flash': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-pro': 'gemini-4-neon',
+  'gemini-4-argon': DEFAULT_GEMINI_MODEL,
 });
+
+function extractGeminiInteractionText(data = {}) {
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  if (steps.length > 0) {
+    const trailing = [];
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      if (steps[i]?.type === 'model_output') trailing.unshift(steps[i]);
+      else if (trailing.length > 0) break;
+    }
+    const text = trailing
+      .flatMap((s) => (Array.isArray(s?.content) ? s.content : []))
+      .filter((item) => item?.type === 'text' && typeof item.text === 'string')
+      .map((item) => item.text)
+      .join('\n')
+      .trim();
+    if (text) return text;
+  }
+  const parts = data?.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts)
+    ? parts
+        .filter((part) => typeof part?.text === 'string')
+        .map((part) => part.text)
+        .join('\n')
+    : '';
+}
+
+export async function evaluateTavernDecisions({
+  apiKey,
+  input,
+  questions,
+  model = DEFAULT_GEMINI_DECISION_MODEL,
+  baseUrl,
+  timeoutMs = 15000,
+}) {
+  if (!apiKey) {
+    throw new LlmProviderError('gemini_api_key_missing');
+  }
+  const rawBase = (baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+  const betaBase = /\/v1$/.test(rawBase) ? `${rawBase.slice(0, -3)}/v1beta` : rawBase;
+  let response;
+  try {
+    response = await fetch(`${betaBase}/decisions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        model: String(model || DEFAULT_GEMINI_DECISION_MODEL).trim(),
+        input,
+        questions,
+      }),
+    });
+  } catch {
+    throw new LlmProviderError('gemini_network_error');
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new LlmProviderError('gemini_http_error', response.status);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new LlmProviderError('gemini_invalid_json', response.status);
+  }
+}
 
 function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
   if (!apiKey) {
     throw new LlmProviderError('gemini_api_key_missing');
   }
-  const normalizedBase = (baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
-  const requestedModel = String(model || 'gemini-3.5-flash-lite').trim();
+  const normalizedBase = (baseUrl || 'https://generativelanguage.googleapis.com/v1').replace(/\/+$/, '');
+  const requestedModel = String(model || DEFAULT_GEMINI_MODEL).trim();
   const resolvedModel = RETIRED_GEMINI_MODELS[requestedModel] || requestedModel;
-  const endpoint = `${normalizedBase}/models/${encodeURIComponent(resolvedModel)}:generateContent`;
+  const endpoint = `${normalizedBase}/interactions`;
 
-  async function callGenerateContent({ system, user }) {
+  async function callInteraction({ system, user }) {
     let response;
     try {
       response = await fetch(endpoint, {
@@ -1113,11 +1188,16 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: {
-            maxOutputTokens: 900,
-            responseMimeType: 'application/json',
+          model: resolvedModel,
+          system_instruction: system,
+          input: user,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+          },
+          generation_config: {
+            max_output_tokens: 900,
           },
         }),
       });
@@ -1134,13 +1214,7 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
     } catch {
       throw new LlmProviderError('gemini_invalid_json', response.status);
     }
-    const parts = data?.candidates?.[0]?.content?.parts;
-    return Array.isArray(parts)
-      ? parts
-          .filter((part) => typeof part?.text === 'string')
-          .map((part) => part.text)
-          .join('\n')
-      : '';
+    return extractGeminiInteractionText(data);
   }
 
   return {
@@ -1150,17 +1224,17 @@ function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
       isMock: false,
     }),
     async generateTurn(input) {
-      const text = await callGenerateContent(buildCharacterPrompts(input));
+      const text = await callInteraction(buildCharacterPrompts(input));
       const validIds = new Set(input.posts.map((p) => p.id));
       const validMemIds = collectValidMemoryIds(input.memories);
       return normalizeTurnOutput(extractJsonObject(text), validIds, validMemIds);
     },
     async generateNewsTopic(input) {
-      const text = await callGenerateContent(buildNewsTopicPrompts(input));
+      const text = await callInteraction(buildNewsTopicPrompts(input));
       return normalizeNewsTopicOutput(extractJsonObject(text), input.newsItem);
     },
     async generateProactiveTopic(input) {
-      const text = await callGenerateContent(buildProactiveTopicPrompts(input));
+      const text = await callInteraction(buildProactiveTopicPrompts(input));
       return normalizeProactiveTopicOutput(extractJsonObject(text), input);
     },
   };
@@ -1325,7 +1399,7 @@ function buildConfiguredLiveProviders(env, timeoutMs, excludeProvider = '', rng 
     list.push(
       createGeminiProvider({
         apiKey: env.GEMINI_API_KEY,
-        model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+        model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
         baseUrl: env.GEMINI_BASE_URL,
         timeoutMs,
       })
@@ -1421,7 +1495,7 @@ export function createLlmProvider(options = {}) {
   if (mode === 'gemini' || mode === 'google') {
     const primary = createGeminiProvider({
       apiKey: options.apiKey || env.GEMINI_API_KEY,
-      model: options.model || env.GEMINI_MODEL || (String(env.TAVERN_LLM_MODEL || '').startsWith('gemini-') ? env.TAVERN_LLM_MODEL : 'gemini-3.5-flash-lite'),
+      model: options.model || env.GEMINI_MODEL || (String(env.TAVERN_LLM_MODEL || '').startsWith('gemini-') ? env.TAVERN_LLM_MODEL : DEFAULT_GEMINI_MODEL),
       baseUrl: options.baseUrl || env.GEMINI_BASE_URL,
       timeoutMs,
     });
