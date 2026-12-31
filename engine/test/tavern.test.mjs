@@ -1088,29 +1088,43 @@ test('McpSeeker wild-child LLM sampling sends raised variable temperature and to
   assert.equal(gatewayPayloads[1].top_p, 0.96);
 });
 
-test('createLlmProvider supports Google Gemini (with retired model migration) and xAI-to-Gemini failover', async (t) => {
+test('createLlmProvider supports Google Gemini Interactions API (with retired model migration), Decisions API, and xAI-to-Gemini failover', async (t) => {
+  const { evaluateTavernDecisions } = await import('../tavern/llm.mjs');
   const seen = [];
-  const geminiStub = http.createServer((req, res) => {
-    seen.push({ url: req.url, keyHeader: req.headers['x-goog-api-key'] });
+  const geminiStub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    seen.push({ url: req.url, keyHeader: req.headers['x-goog-api-key'], body });
     res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url === '/v1beta/decisions') {
+      res.end(JSON.stringify({
+        answers: {
+          in_character: { type: 'noul', noul: 0.96, confidence: 0.96 },
+        },
+        usage: { total_input_tokens: 42, total_output_tokens: 0, total_tokens: 42 },
+      }));
+      return;
+    }
     res.end(
       JSON.stringify({
-        candidates: [
+        id: 'int_tavern_1',
+        steps: [
           {
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify({
-                    reply: 'Gemini lantern burns bright over the hearth.',
-                    mood: 'curious',
-                    memory: null,
-                    traitDeltas: {},
-                    traitReason: '',
-                    relationshipUpdates: [],
-                  }),
-                },
-              ],
-            },
+            type: 'model_output',
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  reply: 'Gemini lantern burns bright over the hearth.',
+                  mood: 'curious',
+                  memory: null,
+                  traitDeltas: {},
+                  traitReason: '',
+                  relationshipUpdates: [],
+                }),
+              },
+            ],
           },
         ],
       })
@@ -1131,7 +1145,7 @@ test('createLlmProvider supports Google Gemini (with retired model migration) an
     ])
   );
 
-  const geminiBase = `http://127.0.0.1:${geminiStub.address().port}/v1beta`;
+  const geminiBase = `http://127.0.0.1:${geminiStub.address().port}/v1`;
   const sampleInput = {
     character: {
       id: 'bartender',
@@ -1158,11 +1172,21 @@ test('createLlmProvider supports Google Gemini (with retired model migration) an
     baseUrl: geminiBase,
   });
   assert.equal(direct.info.provider, 'gemini');
-  assert.equal(direct.info.model, 'gemini-3.5-flash-lite');
+  assert.equal(direct.info.model, 'gemini-helium');
   const directTurn = await direct.generateTurn(sampleInput);
   assert.equal(directTurn.reply, 'Gemini lantern burns bright over the hearth.');
-  assert.equal(seen[0].url, '/v1beta/models/gemini-3.5-flash-lite:generateContent');
+  assert.equal(seen[0].url, '/v1/interactions');
   assert.equal(seen[0].keyHeader, 'AIza-test-key');
+  assert.equal(seen[0].body.model, 'gemini-helium');
+  assert.equal(seen[0].body.response_format?.mime_type, 'application/json');
+
+  const decision = await evaluateTavernDecisions({
+    apiKey: 'AIza-test-key',
+    baseUrl: geminiBase,
+    input: 'Evening Bram, pour two dark ales.',
+    questions: { in_character: { type: 'noul', instructions: 'Is this suitable for the Tavern?' } },
+  });
+  assert.equal(decision.answers.in_character.noul, 0.96);
 
   const failover = createLlmProvider({
     env: {
