@@ -1010,7 +1010,7 @@ function createAnthropicProvider({ apiKey, model, baseUrl, timeoutMs, rng = Math
     throw new LlmProviderError('anthropic_api_key_missing');
   }
   const endpoint = new URL('/v1/messages', baseUrl || 'https://api.anthropic.com');
-  const resolvedModel = model || 'claude-sonnet-4-20250514';
+  const resolvedModel = model || 'claude-sonnet-5-6';
 
   async function callMessages({ system, user }, sampling = {}) {
     let response;
