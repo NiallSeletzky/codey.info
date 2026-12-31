@@ -208,7 +208,7 @@ export async function generateReply({
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify({
-            model: env.ANTHROPIC_MODEL || 'claude-3-5-haiku-latest',
+            model: env.ANTHROPIC_MODEL || 'claude-haiku-5-5',
             max_tokens: maxTokens,
             temperature,
             system,
