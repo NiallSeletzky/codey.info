@@ -1005,12 +1005,22 @@ function collectValidMemoryIds(memories) {
   );
 }
 
+const RETIRED_ANTHROPIC_MODELS = Object.freeze({
+  'claude-sonnet-4-20250514': 'claude-sonnet-5-6',
+  'claude-sonnet-4-0': 'claude-sonnet-5-6',
+  'claude-sonnet-4-5': 'claude-sonnet-5-6',
+  'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6',
+  'claude-3-5-haiku-latest': 'claude-haiku-5-5',
+  'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
+});
+
 function createAnthropicProvider({ apiKey, model, baseUrl, timeoutMs, rng = Math.random }) {
   if (!apiKey) {
     throw new LlmProviderError('anthropic_api_key_missing');
   }
   const endpoint = new URL('/v1/messages', baseUrl || 'https://api.anthropic.com');
-  const resolvedModel = model || 'claude-sonnet-5-6';
+  const requestedModel = String(model || 'claude-sonnet-5-6').trim();
+  const resolvedModel = RETIRED_ANTHROPIC_MODELS[requestedModel] || requestedModel;
 
   async function callMessages({ system, user }, sampling = {}) {
     let response;
