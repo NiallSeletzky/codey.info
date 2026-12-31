@@ -1088,3 +1088,94 @@ test('McpSeeker wild-child LLM sampling sends raised variable temperature and to
   assert.equal(gatewayPayloads[1].top_p, 0.96);
 });
 
+test('createLlmProvider supports Google Gemini (with retired model migration) and xAI-to-Gemini failover', async (t) => {
+  const seen = [];
+  const geminiStub = http.createServer((req, res) => {
+    seen.push({ url: req.url, keyHeader: req.headers['x-goog-api-key'] });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    reply: 'Gemini lantern burns bright over the hearth.',
+                    mood: 'curious',
+                    memory: null,
+                    traitDeltas: {},
+                    traitReason: '',
+                    relationshipUpdates: [],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+  });
+  const failingXai = http.createServer((_req, res) => {
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'credits exhausted' } }));
+  });
+
+  geminiStub.listen(0, '127.0.0.1');
+  failingXai.listen(0, '127.0.0.1');
+  await Promise.all([once(geminiStub, 'listening'), once(failingXai, 'listening')]);
+  t.after(() =>
+    Promise.all([
+      new Promise((resolve) => geminiStub.close(resolve)),
+      new Promise((resolve) => failingXai.close(resolve)),
+    ])
+  );
+
+  const geminiBase = `http://127.0.0.1:${geminiStub.address().port}/v1beta`;
+  const sampleInput = {
+    character: {
+      id: 'bartender',
+      name: 'Bram',
+      role: 'Tavern Keeper',
+      coreTraits: ['steady'],
+      description: 'Keeps the fire steady.',
+      voice: 'Dry and warm.',
+      interests: ['lanterns', 'stories'],
+      mood: 'warm',
+      currentTraits: { warmth: 0.7 },
+    },
+    thread: { id: 1, title: 'Hearth Check', boardName: 'The Hearth', boardSlug: 'hearth' },
+    posts: [{ id: 1, authorId: 'human', authorName: 'Ada', authorKind: 'human', body: 'Evening Bram.' }],
+    memories: [],
+    lore: [],
+    relationships: [],
+  };
+
+  const direct = createLlmProvider({
+    provider: 'gemini',
+    apiKey: 'AIza-test-key',
+    model: 'gemini-2.5-flash',
+    baseUrl: geminiBase,
+  });
+  assert.equal(direct.info.provider, 'gemini');
+  assert.equal(direct.info.model, 'gemini-3.5-flash-lite');
+  const directTurn = await direct.generateTurn(sampleInput);
+  assert.equal(directTurn.reply, 'Gemini lantern burns bright over the hearth.');
+  assert.equal(seen[0].url, '/v1beta/models/gemini-3.5-flash-lite:generateContent');
+  assert.equal(seen[0].keyHeader, 'AIza-test-key');
+
+  const failover = createLlmProvider({
+    env: {
+      TAVERN_LLM_PROVIDER: 'xai',
+      XAI_API_KEY: 'xai-empty',
+      XAI_BASE_URL: `http://127.0.0.1:${failingXai.address().port}/v1`,
+      GEMINI_API_KEY: 'AIza-failover-key',
+      GEMINI_BASE_URL: geminiBase,
+    },
+  });
+  assert.equal(failover.info.provider, 'xai');
+  assert.deepEqual(failover.info.fallbackProviders, ['gemini']);
+  const failTurn = await failover.generateTurn(sampleInput);
+  assert.equal(failTurn.reply, 'Gemini lantern burns bright over the hearth.');
+});
+

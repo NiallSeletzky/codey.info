@@ -1088,6 +1088,84 @@ function createAnthropicProvider({ apiKey, model, baseUrl, timeoutMs, rng = Math
   };
 }
 
+const RETIRED_GEMINI_MODELS = Object.freeze({
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+});
+
+function createGeminiProvider({ apiKey, model, baseUrl, timeoutMs }) {
+  if (!apiKey) {
+    throw new LlmProviderError('gemini_api_key_missing');
+  }
+  const normalizedBase = (baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+  const requestedModel = String(model || 'gemini-3.5-flash-lite').trim();
+  const resolvedModel = RETIRED_GEMINI_MODELS[requestedModel] || requestedModel;
+  const endpoint = `${normalizedBase}/models/${encodeURIComponent(resolvedModel)}:generateContent`;
+
+  async function callGenerateContent({ system, user }) {
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: {
+            maxOutputTokens: 900,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch {
+      throw new LlmProviderError('gemini_network_error');
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new LlmProviderError('gemini_http_error', response.status);
+    }
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new LlmProviderError('gemini_invalid_json', response.status);
+    }
+    const parts = data?.candidates?.[0]?.content?.parts;
+    return Array.isArray(parts)
+      ? parts
+          .filter((part) => typeof part?.text === 'string')
+          .map((part) => part.text)
+          .join('\n')
+      : '';
+  }
+
+  return {
+    info: Object.freeze({
+      provider: 'gemini',
+      model: resolvedModel,
+      isMock: false,
+    }),
+    async generateTurn(input) {
+      const text = await callGenerateContent(buildCharacterPrompts(input));
+      const validIds = new Set(input.posts.map((p) => p.id));
+      const validMemIds = collectValidMemoryIds(input.memories);
+      return normalizeTurnOutput(extractJsonObject(text), validIds, validMemIds);
+    },
+    async generateNewsTopic(input) {
+      const text = await callGenerateContent(buildNewsTopicPrompts(input));
+      return normalizeNewsTopicOutput(extractJsonObject(text), input.newsItem);
+    },
+    async generateProactiveTopic(input) {
+      const text = await callGenerateContent(buildProactiveTopicPrompts(input));
+      return normalizeProactiveTopicOutput(extractJsonObject(text), input);
+    },
+  };
+}
+
 function createOpenAiCompatibleProvider({
   providerLabel,
   apiKey,
@@ -1243,6 +1321,16 @@ function createFailoverProvider(providers) {
 
 function buildConfiguredLiveProviders(env, timeoutMs, excludeProvider = '', rng = Math.random) {
   const list = [];
+  if (excludeProvider !== 'gemini' && env.GEMINI_API_KEY) {
+    list.push(
+      createGeminiProvider({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+        baseUrl: env.GEMINI_BASE_URL,
+        timeoutMs,
+      })
+    );
+  }
   if (excludeProvider !== 'anthropic' && env.ANTHROPIC_API_KEY) {
     list.push(
       createAnthropicProvider({
@@ -1328,6 +1416,17 @@ export function createLlmProvider(options = {}) {
 
   if (mode === 'mock' || mode === 'offline') {
     return createMockProvider();
+  }
+
+  if (mode === 'gemini' || mode === 'google') {
+    const primary = createGeminiProvider({
+      apiKey: options.apiKey || env.GEMINI_API_KEY,
+      model: options.model || env.GEMINI_MODEL || (String(env.TAVERN_LLM_MODEL || '').startsWith('gemini-') ? env.TAVERN_LLM_MODEL : 'gemini-3.5-flash-lite'),
+      baseUrl: options.baseUrl || env.GEMINI_BASE_URL,
+      timeoutMs,
+    });
+    if (!allowFailover || options.apiKey) return primary;
+    return createFailoverProvider([primary, ...buildConfiguredLiveProviders(env, timeoutMs, 'gemini', rng)]);
   }
 
   if (mode === 'anthropic') {
