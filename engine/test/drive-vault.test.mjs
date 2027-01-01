@@ -181,3 +181,56 @@ test('drive-vault supports Service Account JWT auth, in-place PATCH updates, and
     store.close();
   }
 });
+
+test('drive-vault uses shared FLUX_DRIVE_BRIDGE_* OAuth2 credentials and optional read-only reference folders', async () => {
+  const store = new TavernStore(':memory:');
+  const refFolderId = '1SYcHAERNFvJ4YrAw6_h_BSR4nDl5dwbd';
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com/token')) {
+      return { ok: true, status: 200, json: async () => ({ access_token: 'mock-bridge-token' }) };
+    }
+    if (u.includes(DEFAULT_CODEY_DRIVE_VAULT_FOLDER_ID)) {
+      return { ok: true, status: 200, json: async () => ({ files: [] }) };
+    }
+    if (u.includes(refFolderId)) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          files: [{ id: 'cisco-note-1', name: 'bgp-routing-notes.md', mimeType: 'text/markdown', size: '256' }],
+        }),
+      };
+    }
+    if (u.includes('/upload/drive/v3/files?uploadType=multipart')) {
+      return { ok: true, status: 200, json: async () => ({ id: 'uploaded-journal-id', name: 'journal.md' }) };
+    }
+    if (u.includes('/files/cisco-note-1?alt=media')) {
+      return { ok: true, status: 200, text: async () => '# BGP Notes\n\neBGP peering uses AS path loop prevention.' };
+    }
+    return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+  };
+
+  try {
+    const res = await runNpcDriveVaultSync({
+      store,
+      env: {
+        FLUX_DRIVE_BRIDGE_CLIENT_ID: 'cid.apps.googleusercontent.com',
+        FLUX_DRIVE_BRIDGE_CLIENT_SECRET: 'csec',
+        FLUX_DRIVE_BRIDGE_REFRESH_TOKEN: '1//refresh',
+        CODEY_DRIVE_REFERENCE_FOLDER_IDS: refFolderId,
+      },
+      fetchImpl,
+    });
+    assert.equal(res.mode, 'oauth_refresh');
+    assert.deepEqual(res.referenceFolderIds, [refFolderId]);
+    const hits = store.searchVaultLore({ queryText: 'eBGP peering AS path', scope: 'world_lore' });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].docName, 'bgp-routing-notes.md');
+
+    const svc = fs.readFileSync(path.join(REPO_ROOT, 'deploy/vps/systemd/codey-drive-vault.service'), 'utf8');
+    assert.match(svc, /EnvironmentFile=-\/srv\/ai\/env\/flux-drive-bridge\.env/);
+  } finally {
+    store.close();
+  }
+});

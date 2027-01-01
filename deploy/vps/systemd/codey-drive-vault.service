@@ -7,6 +7,7 @@ Type=oneshot
 User=aiops
 Group=aiops
 WorkingDirectory=/srv/ai/repos/codey.info/engine
+EnvironmentFile=-/srv/ai/env/flux-drive-bridge.env
 EnvironmentFile=/srv/ai/env/codey-engine.env
 ExecStart=/usr/bin/node /srv/ai/repos/codey.info/engine/tavern/drive-vault.mjs
 TimeoutStartSec=300

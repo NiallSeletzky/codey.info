@@ -73,7 +73,33 @@ export function buildDriveServiceAccountJwt(saCredentials, { nowSec = Math.floor
 }
 
 async function resolveDriveAccessToken({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  const saPath = String(env.CODEY_DRIVE_SERVICE_ACCOUNT_FILE || env.GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE || '').trim();
+  const clientId = String(env.FLUX_DRIVE_BRIDGE_CLIENT_ID || env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  const clientSecret = String(env.FLUX_DRIVE_BRIDGE_CLIENT_SECRET || env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+  const refreshToken = String(env.FLUX_DRIVE_BRIDGE_REFRESH_TOKEN || env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
+  if (clientId && clientSecret && refreshToken) {
+    const res = await fetchImpl(GOOGLE_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }).toString(),
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.access_token) {
+      throw new Error(`Drive OAuth refresh failed (HTTP ${res.status})`);
+    }
+    return { accessToken: data.access_token, authMode: 'oauth_refresh' };
+  }
+
+  const saPath = String(
+    env.CODEY_DRIVE_SERVICE_ACCOUNT_FILE ||
+      env.FLUX_DRIVE_BRIDGE_SA_FILE ||
+      env.GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE ||
+      ''
+  ).trim();
   const saRaw = String(env.CODEY_DRIVE_SERVICE_ACCOUNT_JSON || env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '').trim();
 
   if (saPath || saRaw) {
@@ -92,27 +118,6 @@ async function resolveDriveAccessToken({ env = process.env, fetchImpl = globalTh
       throw new Error(`Drive Service Account token exchange failed (HTTP ${res.status})`);
     }
     return { accessToken: data.access_token, authMode: 'service_account' };
-  }
-
-  const clientId = String(env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
-  const clientSecret = String(env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
-  const refreshToken = String(env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
-  if (clientId && clientSecret && refreshToken) {
-    const res = await fetchImpl(GOOGLE_OAUTH_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: refreshToken,
-        grant_type: 'refresh_token',
-      }).toString(),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.access_token) {
-      throw new Error(`Drive OAuth refresh failed (HTTP ${res.status})`);
-    }
-    return { accessToken: data.access_token, authMode: 'oauth_refresh' };
   }
 
   return { accessToken: '', authMode: 'none' };
@@ -271,15 +276,26 @@ export async function runNpcDriveVaultSync({
   env = process.env,
   fetchImpl = globalThis.fetch,
   folderId = env.CODEY_DRIVE_VAULT_FOLDER_ID || DEFAULT_CODEY_DRIVE_VAULT_FOLDER_ID,
+  referenceFolderIds = env.CODEY_DRIVE_REFERENCE_FOLDER_IDS || '',
   mirrorDir = env.CODEY_DRIVE_MIRROR_DIR || '',
   exportJournals = true,
   importLore = true,
   nowMs = Date.now(),
 } = {}) {
   const safeFolderId = assertSafeVaultFolderId(folderId);
+  const extraFolders = (
+    Array.isArray(referenceFolderIds)
+      ? referenceFolderIds
+      : String(referenceFolderIds || '').split(',')
+  )
+    .map((id) => String(id || '').trim())
+    .filter(Boolean)
+    .map((id) => assertSafeVaultFolderId(id))
+    .filter((id) => id !== safeFolderId);
   const summary = {
     mode: 'none',
     folderId: safeFolderId,
+    referenceFolderIds: extraFolders,
     exportedJournals: [],
     indexedLoreDocs: [],
     warnings: [],
@@ -356,7 +372,17 @@ export async function runNpcDriveVaultSync({
   }
 
   if (importLore) {
-    for (const file of remoteFiles) {
+    const allLoreFiles = [...remoteFiles];
+    for (const refFolderId of extraFolders) {
+      try {
+        const refFiles = await listDriveFolderFiles({ accessToken, folderId: refFolderId, fetchImpl });
+        allLoreFiles.push(...refFiles);
+      } catch (err) {
+        summary.warnings.push(`Failed to list reference folder ${refFolderId}: ${err.message}`);
+      }
+    }
+
+    for (const file of allLoreFiles) {
       const isSupported = file.mimeType === GOOGLE_DOC_MIME || TEXT_EXT_RE.test(file.name || '');
       if (!isSupported) continue;
       if (Number(file.size || 0) > MAX_DOC_BYTES) {
