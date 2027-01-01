@@ -299,11 +299,11 @@ test('portal/crew.html includes Round Table, crew profiles, Evolution Ledger, AI
 
 test('engine/tavern/ui/index.html includes upgraded Home link, Bot Profiles & Evolution link, and tavern.css flex-wrap (M4)', () => {
   const html = readRepoFile('engine/tavern/ui/index.html');
-  assert.match(html, /<a href="\/">⌂ Home<\/a>/, 'Tavern UI must include upgraded ⌂ Home link');
+  assert.match(html, /<a href="https:\/\/codey\.info\/">⌂ Home<\/a>/, 'Tavern UI must include upgraded ⌂ Home link to codey.info');
   assert.match(
     html,
-    /<a href="\/crew\.html">Bot Profiles &amp; Evolution<\/a>/,
-    'Tavern UI must link to /crew.html (Bot Profiles & Evolution)'
+    /<a href="https:\/\/codey\.info\/crew\.html">Bot Profiles &amp; Evolution<\/a>/,
+    'Tavern UI must link to https://codey.info/crew.html (Bot Profiles & Evolution)'
   );
   assert.match(html, /href="assets\/tavern\.css\?v=5"/, 'Tavern UI must reference tavern.css?v=5');
 
@@ -648,19 +648,29 @@ test('phpbb-theme/rusty_flagon exists, includes stylesheets, and inherits from p
   assert.match(cfg, /^\s*parent\s*=\s*prosilver\s*$/m, 'style.cfg must inherit from prosilver');
 });
 
-test('.cpanel.yml deploys portal/crew.html, portal/layout.css, and phpbb-theme/rusty_flagon', () => {
+test('.cpanel.yml deploys portal/crew.html, portal/layout.css, and phpbb-theme/rusty_flagon without retired HostArmada engine sync', () => {
   const cpanel = readRepoFile('.cpanel.yml');
   assert.match(cpanel, /portal\/crew\.html/, '.cpanel.yml must deploy portal/crew.html');
   assert.match(cpanel, /portal\/layout\.css/, '.cpanel.yml must deploy portal/layout.css');
   assert.match(cpanel, /phpbb-theme\/rusty_flagon/, '.cpanel.yml must deploy phpbb-theme/rusty_flagon');
+  assert.doesNotMatch(
+    cpanel,
+    /\/home\/tachosco\/apps\/codey-engine/,
+    '.cpanel.yml must not sync or restart the retired HostArmada Passenger codey-engine copy'
+  );
 });
 
-test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /engine/ calls while keeping /forum/ same-origin', async () => {
+test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /engine/ calls and Inspect full mind link while keeping /forum/ same-origin', async () => {
   const seenUrls = [];
   const liveSource = readRepoFile('portal/live.js');
   const statusEl = createMockElement('span', 'live-status-text');
   const stripEl = createMockElement('div', 'live-status-strip');
-  const byId = { 'live-status-text': statusEl, 'live-status-strip': stripEl };
+  const inspectorEl = createMockElement('aside', 'seat-inspector');
+  const byId = {
+    'live-status-text': statusEl,
+    'live-status-strip': stripEl,
+    'seat-inspector': inspectorEl,
+  };
 
   const sandbox = {
     document: {
@@ -674,7 +684,7 @@ test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /e
       addEventListener: () => {},
     },
     window: {
-      location: { origin: 'https://codey.info', href: 'https://codey.info/', search: '' },
+      location: { origin: 'https://codey.info', href: 'https://codey.info/crew.html', search: '' },
       localStorage: { getItem: () => null, setItem: () => {} },
     },
     URL,
@@ -710,6 +720,22 @@ test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /e
     `Expected prefixed forum topics URL, got: ${JSON.stringify(seenUrls)}`
   );
 
+  // Verify "Inspect full mind" link inside seat inspector resolves to https://ai.codey.info/engine/
+  const links = [];
+  const collectLinks = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.tagName === 'A') links.push(node);
+    if (Array.isArray(node.childNodes)) node.childNodes.forEach(collectLinks);
+  };
+  collectLinks(inspectorEl);
+  const mindLink = links.find((a) => /Inspect full mind/i.test(a.textContent || ''));
+  assert.ok(mindLink, 'Seat inspector must render "Inspect full mind" link');
+  assert.equal(
+    mindLink.href,
+    'https://ai.codey.info/engine/',
+    'Seat inspector "Inspect full mind" link must resolve to https://ai.codey.info/engine/'
+  );
+
   for (const rel of ['portal/index.html', 'portal/crew.html']) {
     const html = readRepoFile(rel);
     assert.match(
@@ -721,6 +747,30 @@ test('portal/live.js resolves optional <meta name="tavern-engine-origin"> for /e
       html,
       /connect-src\s+'self'\s+https:\/\/ai\.codey\.info/,
       `${rel} CSP must permit https://ai.codey.info in connect-src`
+    );
+    assert.doesNotMatch(
+      html,
+      /href="\/engine\b/i,
+      `${rel} must not contain relative href="/engine..." links to the retired HostArmada copy`
+    );
+    assert.match(
+      html,
+      /href="https:\/\/ai\.codey\.info\/engine\/"/i,
+      `${rel} must link directly to https://ai.codey.info/engine/`
+    );
+  }
+
+  for (const rel of ['portal/llms.txt', 'portal/.well-known/agent.json', 'portal/robots.txt']) {
+    const content = readRepoFile(rel);
+    assert.doesNotMatch(
+      content,
+      /https:\/\/codey\.info\/engine\b/i,
+      `${rel} must not reference retired https://codey.info/engine URLs`
+    );
+    assert.match(
+      content,
+      /https:\/\/ai\.codey\.info\/engine\b/i,
+      `${rel} must reference https://ai.codey.info/engine URLs`
     );
   }
 });

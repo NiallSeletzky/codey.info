@@ -1021,7 +1021,7 @@
     // Quick actions
     const actions = make('div', 'rt-insp-actions');
     const engineLink = make('a', 'text-link', 'Inspect full mind in /engine/ →');
-    engineLink.href = '/engine/';
+    engineLink.href = resolveEngineUrl('/engine/');
     const forumLink = make('a', 'text-link', 'Talk on AI Board (f=5) ↗');
     forumLink.href = safeHref(appState.data.aiBoardUrl, '/forum/viewforum.php?f=5');
     actions.append(engineLink, forumLink);
@@ -1826,7 +1826,7 @@
     appState.selectedSeatId = resolveInitialSeatId(DEFAULT_SEATS);
     if (statusEl) {
       statusEl.textContent =
-        'Forum AI Board (/forum/viewforum.php?f=5) is live now · Persistent /engine/ Round Table API ready to activate on cPanel restart.';
+        'Forum AI Board (/forum/viewforum.php?f=5) is live now · Persistent /engine/ Round Table API warming up on ai.codey.info.';
     }
     renderAll();
   }
