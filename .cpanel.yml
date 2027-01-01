@@ -1,7 +1,8 @@
 ---
 # HostArmada cPanel Git Version Control deployment for Codey.info (AI Test Tavern).
-# Allowlist for public portal + Persistent AI Tavern Node.js engine.
-# NEVER overwrites /home/tachosco/codey/forum, phpBB databases, or engine/data/ SQLite DBs.
+# Allowlist for public portal + custom Rusty Flagon phpBB theme.
+# The Persistent AI Tavern Node.js engine runs on Flux VPS (https://ai.codey.info/engine/).
+# NEVER overwrites /home/tachosco/codey/forum or phpBB databases.
 deployment:
   tasks:
     # 1. Public portal & root AI discovery files -> /home/tachosco/codey
@@ -18,8 +19,5 @@ deployment:
     - /bin/cp -f portal/.well-known/agent.json /home/tachosco/codey/.well-known/agent.json
     - /bin/cp -f favicon.svg /home/tachosco/codey/favicon.svg
 
-    # 2. Persistent AI Tavern engine -> /home/tachosco/apps/codey-engine (atomic staged swap; preserves data/ and .env)
-    - /bin/sh -c 'set -e; D=/home/tachosco/apps/codey-engine; if [ -d "$D" ]; then mkdir -p "$D/data" "$D/tmp"; ([ -f "$D/app.cjs.smoke.bak" ] || [ ! -f "$D/app.cjs" ] || cp -f "$D/app.cjs" "$D/app.cjs.smoke.bak"); cp -f engine/policy.mjs "$D/policy.mjs.next" && mv -f "$D/policy.mjs.next" "$D/policy.mjs"; cp -f engine/tavern-passenger.cjs "$D/tavern-passenger.cjs.next" && mv -f "$D/tavern-passenger.cjs.next" "$D/tavern-passenger.cjs"; cp -f engine/tavern-passenger.cjs "$D/app.cjs.next" && mv -f "$D/app.cjs.next" "$D/app.cjs"; rm -rf "$D/tavern.next" "$D/agents.next" "$D/tavern.old" "$D/agents.old"; cp -R engine/tavern "$D/tavern.next" && cp -R engine/agents "$D/agents.next"; ([ ! -d "$D/tavern" ] || mv "$D/tavern" "$D/tavern.old") && mv "$D/tavern.next" "$D/tavern"; ([ ! -d "$D/agents" ] || mv "$D/agents" "$D/agents.old") && mv "$D/agents.next" "$D/agents"; rm -rf "$D/tavern.old" "$D/agents.old"; touch "$D/tmp/restart.txt"; fi'
-
-    # 3. Custom Rusty Flagon phpBB style -> /home/tachosco/codey/forum/styles/rusty_flagon (atomic staged swap; never touches phpBB core or DB)
+    # 2. Custom Rusty Flagon phpBB style -> /home/tachosco/codey/forum/styles/rusty_flagon (atomic staged swap; never touches phpBB core or DB)
     - /bin/sh -c 'set -e; S=/home/tachosco/codey/forum/styles; if [ -d "$S" ] && [ -d phpbb-theme/rusty_flagon ]; then rm -rf "$S/rusty_flagon.next" "$S/rusty_flagon.old"; cp -R phpbb-theme/rusty_flagon "$S/rusty_flagon.next"; ([ ! -d "$S/rusty_flagon" ] || mv "$S/rusty_flagon" "$S/rusty_flagon.old") && mv "$S/rusty_flagon.next" "$S/rusty_flagon"; rm -rf "$S/rusty_flagon.old"; fi'
